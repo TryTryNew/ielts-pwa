@@ -1,71 +1,50 @@
-// cloud.js：雲端（Firestore）的讀、寫、刪。只跟資料庫說話，不碰畫面、不改本機卡片。
+// cloud.js：雲端（Firestore）的讀、寫。只跟資料庫說話，不碰畫面、不改本機卡片。
+// 刪除不再呼叫 deleteDoc，而是寫入 deleted: true（見 sync.js 的說明）。
 import {
   collection,
   getDocs,
   doc,
   setDoc,
-  deleteDoc,
   writeBatch
 } from "https://www.gstatic.com/firebasejs/10.8.0/firebase-firestore.js";
 import { db } from './firebase.js';
 import { getCurrentUID } from './auth.js';
 
-// 從 Firestore 載入所有卡片。
-// 只負責「讀回來並交出去」：成功回傳卡片陣列（可能是空的），失敗或沒登入回傳 null。
-// 要不要存進本機、要不要重畫畫面，由上層（main.js）決定。
+// 從 Firestore 載入所有卡片（包含標記刪除的）。
+// 成功回傳陣列（可能是空的），失敗或沒登入回傳 null。
 export async function fetchCardsFromCloud() {
   try {
     const uid = getCurrentUID();
     if (!uid) return null;
-    const cardsRef = collection(db, 'users', uid, 'cards');
-    const querySnapshot = await getDocs(cardsRef);
-    const cloudCards = [];
-    querySnapshot.forEach((docSnap) => {
-      cloudCards.push({ id: docSnap.id, ...docSnap.data() });
-    });
-    return cloudCards;
+    const snap = await getDocs(collection(db, 'users', uid, 'cards'));
+    return snap.docs.map((d) => ({ ...d.data(), id: d.id }));
   } catch (err) {
-    console.error('⚠️ 讀取 Firestore 失敗，切換為本地模式:', err);
+    console.error('⚠️ 讀取 Firestore 失敗，先用本機資料:', err);
     return null;
   }
 }
 
-// 儲存/更新單張卡片至雲端
-export async function syncCardToCloud(card) {
+// 上傳一張或多張卡（新增、複習、刪除都走這裡）。示範卡不上傳。
+// 不 await 也沒關係：開了離線快取，斷網時會排隊，連線後自動送出。
+export async function pushCards(cards) {
+  const uid = getCurrentUID();
+  const list = cards.filter((c) => c && !c.demo);
+  if (!uid || list.length === 0) return;
   try {
-    const uid = getCurrentUID();
-    if (!uid) return;
-    await setDoc(doc(db, 'users', uid, 'cards', String(card.id)), card, { merge: true });
+    if (list.length === 1) {
+      const c = list[0];
+      await setDoc(doc(db, 'users', uid, 'cards', String(c.id)), c, { merge: true });
+      return;
+    }
+    // 一個 batch 最多 500 筆，分批送
+    for (let i = 0; i < list.length; i += 450) {
+      const batch = writeBatch(db);
+      list.slice(i, i + 450).forEach((c) => {
+        batch.set(doc(db, 'users', uid, 'cards', String(c.id)), c, { merge: true });
+      });
+      await batch.commit();
+    }
   } catch (err) {
-    console.error('⚠️ 儲存至 Firebase 失敗:', err);
-  }
-}
-
-// 刪除雲端單張卡片
-export async function deleteCardFromCloud(cardId) {
-  try {
-    const uid = getCurrentUID();
-    if (!uid) return;
-    await deleteDoc(doc(db, 'users', uid, 'cards', String(cardId)));
-    console.log(`☁️ 成功從雲端刪除卡片 ${cardId}`);
-  } catch (err) {
-    console.error('⚠️ 從 Firebase 刪除失敗:', err);
-  }
-}
-
-// 批次上傳卡片 (用於 AI 匯入時)
-export async function uploadAllCardsToCloud(cardsList) {
-  try {
-    const uid = getCurrentUID();
-    if (!uid) return;
-    const batch = writeBatch(db);
-    cardsList.forEach(c => {
-      const cardRef = doc(db, 'users', uid, 'cards', String(c.id));
-      batch.set(cardRef, c, { merge: true });
-    });
-    await batch.commit();
-    console.log('☁️ 批次上傳完成！');
-  } catch (err) {
-    console.error('⚠️ 批次同步失敗:', err);
+    console.error('⚠️ 上傳雲端失敗:', err);
   }
 }

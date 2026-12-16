@@ -9,14 +9,25 @@ export function toDateStr(date = new Date()) {
   return `${y}-${m}-${d}`;
 }
 
+// 'YYYY-MM-DD' 轉回本地時區的 Date（當天 00:00）
+export function fromDateStr(str) {
+  const [y, m, d] = str.split('-').map(Number);
+  return new Date(y, m - 1, d);
+}
+
 // 今天
 export function todayStr() {
   return toDateStr(new Date());
 }
 
-// 今天往後 N 天
-export function addDaysStr(days) {
-  const d = new Date();
+// 某天（預設今天）往後 N 天
+export function addDaysStr(days, from = todayStr()) {
+  const d = fromDateStr(from);
   d.setDate(d.getDate() + days);
   return toDateStr(d);
+}
+
+// 兩個日期差幾天（b - a）
+export function daysBetween(a, b) {
+  return Math.round((fromDateStr(b) - fromDateStr(a)) / 86400000);
 }

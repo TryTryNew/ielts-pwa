@@ -1,15 +1,16 @@
 // 核心語音發音函式
+import { showToast } from './toast.js';
+
 export function speakText(text) {
   if (!('speechSynthesis' in window)) {
-    alert('您的瀏覽器不支援語音朗讀功能');
+    showToast('這個瀏覽器不支援朗讀');
     return;
   }
   window.speechSynthesis.cancel();
 
-  // 清除 HTML 標籤與特殊字元
-  const tempDom = document.createElement("div");
-  tempDom.innerHTML = text;
-  let cleanText = tempDom.textContent || tempDom.innerText || "";
+  // 去掉 HTML 標籤（用 DOMParser 解析，不會執行裡面的程式）與特殊字元
+  const doc = new DOMParser().parseFromString(String(text || ''), 'text/html');
+  let cleanText = doc.body.textContent || '';
   cleanText = cleanText.replace(/^\s*\d+[\.\)]\s*/gm, '');
   cleanText = cleanText.replace(/[★【】]/g, '');
 
