@@ -1,12 +1,12 @@
 // makeover/app.js：雅思大改造的畫面。
 // 資料流向：store（存兩人做了什麼）→ rules.compute（算星星、連續、名次）→ 這裡畫出來。
 import {
-  DEFAULT_SETTINGS, PEOPLE, SLOTS, ROOMS, WARDROBE, MILESTONES, SKILLS, SCHEDULE, CHAPTERS,
+  DEFAULT_SETTINGS, PEOPLE, SLOTS, ROOMS, WARDROBE, MILESTONES, SKILLS, PHASES, SUBJECTS,
   DIVISION, PROMPTS, TIERS, WEEK_GOAL_STEPS, STARS, STREAK_CHESTS, LEAVE_PER_MONTH, SPECIAL
 } from './data.js';
 import {
   compute, ymd, addDays, daysBetween, other, tasksFor, specialFor, overallBand,
-  chapterRange, chapterIndex, dow
+  phaseFor, mondayOf, countsAsMain, dow
 } from './rules.js';
 import { createStore, newRoomCode, cleanCode } from './store.js';
 import { houseSVG, avatarSVG } from './draw.js';
@@ -50,6 +50,13 @@ function settings() {
     weekRewards: s.weekRewards || DEFAULT_SETTINGS.weekRewards,
     roomRewards: s.roomRewards || DEFAULT_SETTINGS.roomRewards
   };
+}
+// 倒數用的考試日：第一次考完後換成第二次
+function examFor(d) {
+  const st = settings();
+  if (d <= st.exam) return st.exam;
+  if (st.exam2 && d <= st.exam2) return st.exam2;
+  return null;
 }
 const nm = (w) => esc(settings().names[w] || w);
 function people() {
@@ -206,13 +213,13 @@ function onboarding() {
 /* ---------- 今日 ---------- */
 function heroCard() {
   const d = today();
-  const left = daysBetween(d, settings().exam);
+  const ex = examFor(d);
   const h = C.house;
   return `
     <div class="hero">
       ${houseSVG(Math.min(h.room, 3), S.picks || {}, people(), { label: `${h.done ? ROOMS[3].n : ROOMS[h.room].n}，兩個人在家裡`, done: h.done })}
       <div class="chips">
-        <span class="chip dark">距離考試 ${left} 天</span>
+        <span class="chip dark">${ex ? `距離考試 ${daysBetween(d, ex)} 天` : '考完了！'}</span>
         <span class="chip">共同星星 <b>${star} ${C.balance}</b></span>
         <span class="chip">${nm(me)}連續 <b>${C.streak[me].current}</b> 天</span>
         <span class="chip">兩人連續 <b>${C.coupleStreak.current}</b> 天</span>
@@ -273,54 +280,79 @@ function taskCard() {
   const it = C.items(me, d);
   const sp = specialFor(d);
   const mineToday = Object.values(S.logs || {}).filter((l) => l.who === me && l.date === d);
-  const mainLog = mineToday.find((l) => l.kind === 'main' || l.kind === 'custom' || l.kind === 'mock');
+  const mainLog = mineToday.find(countsAsMain);
   const ds = C.dayStars[me][d];
   const vocabRow = `
     <div class="task ${it.vocab ? 'done' : ''}">
-      <div><b>1. ${t.vocab}</b><div class="sub small">用 FSRS 單字卡，複習到的就算。</div></div>
+      <div><b>1. ${esc(t.vocab.title)}</b><div class="sub small">${esc(t.vocab.text)}</div></div>
       ${it.vocab
         ? `<span class="ok">已完成 ✓</span><button class="link" data-act="undo" data-k="vocab">復原</button>`
-        : `<a class="btn" href="${VOCAB_URL}" target="_blank" rel="noopener">去背單字</a><button class="btn primary" data-act="done" data-k="vocab">完成</button>`}
+        : `<a class="btn" href="${VOCAB_URL}" target="_blank" rel="noopener">去單字卡</a><button class="btn primary" data-act="done" data-k="vocab">完成</button>`}
     </div>`;
   let mainRow;
+  const m = t.main;
   if (mainLog) {
-    mainRow = `<div class="task done"><div><b>2. ${esc(SKILLS[mainLog.skill] || '主練習')}</b><div class="sub small">${esc(mainLog.note || mainLog.text || '')}</div></div>
+    const title = mainLog.kind === 'mock' ? '模考' : (mainLog.title || SKILLS[mainLog.skill] || '主練習');
+    mainRow = `<div class="task done"><div><b>2. ${esc(title)}</b><div class="sub small">${esc(mainLog.note || mainLog.text || '')}${mainLog.recorded ? '・已錄音' : ''}</div></div>
       <span class="ok">已完成 ✓</span>${mainLog.kind === 'mock' ? '' : `<button class="link" data-act="undo" data-k="main">復原</button>`}</div>`;
+  } else if (t.sunday) {
+    mainRow = `<div class="task"><div><b>2. 主日休息</b><div class="sub small">不用做主練習，連續紀錄不會斷。</div></div></div>`;
   } else {
-    const label = t.sunday ? '週日自由日：做任何一項就算完成今天' : sp?.light ? `${sp.t}：這週只要單字就算完成，主練習有做更好` : t.main.text;
-    const skill = t.main?.skill || 'other';
-    const needsProof = skill === 'write' || skill === 'speak';
+    const light = sp?.light ? `<div class="sub small">${esc(sp.t)}：這週只要單字就算完成，主練習有做更好。</div>` : '';
     mainRow = `<div class="task">
-      <div><b>2. ${esc(label)}</b>${t.sunday ? '' : `<div class="sub small">${esc(SKILLS[skill])}・${esc(settings().names[me])}的程度版本</div>`}</div>
-      ${t.sunday ? '' : `<button class="btn primary" data-act="toggle" data-k="main">完成</button>`}
+      <div><b>2. ${esc(m.title)}</b><div class="sub small">${esc(m.text)}</div>${light}</div>
+      ${m.mock ? `<a class="btn primary" href="#plan">記成績</a>` : `<button class="btn primary" data-act="toggle" data-k="main">完成</button>`}
     </div>
-    ${ui.open.main ? `<div class="form">
-      <label class="lbl">今天做了什麼？</label>
-      <textarea data-draft="main-note" rows="2" placeholder="例如：劍橋 18 Test 2，錯 6 題，多是地圖題">${esc(ui.drafts['main-note'] || '')}</textarea>
-      ${needsProof ? `<label class="lbl">${skill === 'write' ? '貼上你的作文' : '口說心得：說了什麼、卡在哪'}（有寫 +${STARS.proof} 星）</label>
-      <textarea data-draft="main-proof" rows="4">${esc(ui.drafts['main-proof'] || '')}</textarea>
-      <button class="link" data-act="copy" data-k="${skill}">複製給 Claude 的批改指令</button>` : ''}
-      <div class="row end"><button class="btn" data-act="toggle" data-k="main">取消</button><button class="btn primary" data-act="saveMain" data-skill="${skill}">記錄完成</button></div>
+    ${ui.open.main && !m.mock ? `<div class="form">
+      ${m.record ? `<label class="check"><input type="checkbox" data-draft="main-rec" ${ui.drafts['main-rec'] === 'on' ? 'checked' : ''}> <b>我已經錄音了</b>（口說要錄音才算完成，錄在手機裡就好）</label>` : ''}
+      ${m.proof ? `<label class="lbl">貼上你寫的內容（+${STARS.proof} 星）</label>
+      <textarea data-draft="main-proof" rows="5">${esc(ui.drafts['main-proof'] || '')}</textarea>
+      <button class="link" data-act="copy" data-k="write">複製給 Claude 的批改指令</button>` : ''}
+      <label class="lbl">${m.record ? '心得（選填）：哪裡卡住、找到哪些錯' : '備註（選填）'}</label>
+      <textarea data-draft="main-note" rows="2" placeholder="${m.record ? '例如：停頓太多、時態說錯 2 次' : '例如：Section 2 錯 3 題，都是地圖題'}">${esc(ui.drafts['main-note'] || '')}</textarea>
+      ${m.record ? `<button class="link" data-act="copy" data-k="speak">複製口說模擬指令</button>` : ''}
+      <div class="row end"><button class="btn" data-act="toggle" data-k="main">取消</button><button class="btn primary" data-act="saveMain">記錄完成</button></div>
     </div>` : ''}`;
   }
-  const custom = mainLog ? '' : `
+  const custom = mainLog || t.sunday ? '' : `
     <button class="link" data-act="toggle" data-k="custom">今天做了別的？自訂紀錄</button>
     ${ui.open.custom ? `<div class="form">
       <label class="lbl">做了哪一科？</label>
-      <select data-draft="custom-skill">${Object.entries(SKILLS).filter(([k]) => k !== 'mock' && k !== 'vocab').map(([k, v]) => `<option value="${k}" ${ui.drafts['custom-skill'] === k ? 'selected' : ''}>${v}</option>`).join('')}</select>
+      <select data-draft="custom-skill">${['listen', 'read', 'write', 'speak', 'grammar', 'other'].map((k) => `<option value="${k}" ${ui.drafts['custom-skill'] === k ? 'selected' : ''}>${SKILLS[k]}</option>`).join('')}</select>
       <label class="lbl">做了什麼？</label>
       <textarea data-draft="custom-note" rows="2" placeholder="例如：看了一集 BBC 6 Minute English">${esc(ui.drafts['custom-note'] || '')}</textarea>
-      <label class="lbl">作文或口說心得（選填，有寫 +${STARS.proof} 星）</label>
+      <label class="check"><input type="checkbox" data-draft="custom-rec" ${ui.drafts['custom-rec'] === 'on' ? 'checked' : ''}> 我已經錄音了（選口說的話要勾才算完成）</label>
+      <label class="lbl">寫作內容（選填，貼上 +${STARS.proof} 星）</label>
       <textarea data-draft="custom-proof" rows="3">${esc(ui.drafts['custom-proof'] || '')}</textarea>
       <div class="row end"><button class="btn" data-act="toggle" data-k="custom">取消</button><button class="btn primary" data-act="saveCustom">記錄完成</button></div>
     </div>` : ''}`;
   const starsLine = ds ? `今天已拿 <b>${star} ${ds.sum}</b>${ds.comeback ? '（回歸日加倍！）' : ''}` : `今天兩項都完成拿 ${STARS.both} 顆，只完成一項拿 ${STARS.one} 顆。`;
   return `<div class="card">
-    <div class="card-h"><h3>${nm(me)}的今日任務</h3><span class="sub small">${d.slice(5).replace('-', '/')} 週${'日一二三四五六'[dow(d)]}</span></div>
+    <div class="card-h"><h3>${nm(me)}的今日任務</h3><span class="sub small">${t.phase ? esc(t.phase.t) + '・' : ''}${d.slice(5).replace('-', '/')} 週${'日一二三四五六'[dow(d)]}</span></div>
     ${sp ? `<div class="note">${esc(sp.t)}：${esc(sp.d)}</div>` : ''}
     ${vocabRow}${mainRow}${custom}
-    <div class="row between top-gap"><span class="sub small">${starsLine}</span><a class="link" href="#plan">記一次整套模考 +${STARS.mock}</a></div>
+    <div class="row between top-gap"><span class="sub small">${starsLine}</span><a class="link" href="#plan">記模考成績</a></div>
   </div>`;
+}
+
+// 離目標最遠的一科（用每科最新成績比每科最低分）
+function weakest(w) {
+  const tgt = settings().targets[w];
+  const lt = C.latest[w];
+  const have = SUBJECTS.filter(([k]) => lt[k] !== undefined);
+  if (!have.length) return null;
+  const [k, n] = have.reduce((x, y) => (tgt - lt[y[0]] > tgt - lt[x[0]] ? y : x));
+  const gap = tgt - lt[k];
+  return { k, n, score: lt[k], gap, missing: SUBJECTS.length - have.length };
+}
+function weakText(w) {
+  const x = weakest(w);
+  if (!x) return `${nm(w)}：還沒有模考成績`;
+  if (x.gap <= 0) return `${nm(w)}：有成績的科目都達到 ${settings().targets[w]} 了！${x.missing ? `（還有 ${x.missing} 科沒成績）` : ''}`;
+  return `${nm(w)}：<b>${x.n}還差 ${x.gap.toFixed(1)}</b>（目前 ${x.score}，每科要 ${settings().targets[w]}）`;
+}
+function weakCard() {
+  return `<a class="card link-card" href="#plan"><h3>離目標最遠的一科</h3>${PEOPLE.map((w) => `<p>${weakText(w)}</p>`).join('')}</a>`;
 }
 
 function leagueMini() {
@@ -340,7 +372,7 @@ function weekMini() {
 function viewToday() {
   return `<div class="cols">
     <div class="col-a">${heroCard()}${pickerCard()}</div>
-    <div class="col-b">${taskCard()}${progressCard()}${leagueMini()}${weekMini()}</div>
+    <div class="col-b">${taskCard()}${progressCard()}${weakCard()}${leagueMini()}${weekMini()}</div>
   </div>`;
 }
 
@@ -418,37 +450,44 @@ function viewLeague() {
 function viewPlan() {
   const st = settings();
   const d = today();
-  const k = chapterIndex(d, st.exam);
-  const chapters = CHAPTERS.map((c, i) => {
-    const [a, b] = chapterRange(i, st.exam);
-    return `<div class="chap ${i === k ? 'on' : i < k ? 'past' : ''}"><div class="card-h"><b>${c.t}</b><span class="sub small">${a.slice(5).replace('-', '/')}–${b.slice(5).replace('-', '/')}</span></div>
-      <ul class="plain">${c.goals.map((g) => `<li>${esc(g)}</li>`).join('')}</ul></div>`;
-  }).join('');
+  const ex = examFor(d);
+  const cur = phaseFor(d);
+  const phases = PHASES.filter((p) => p.from <= (st.exam2 || st.exam) || p === cur).map((p) => `<div class="chap ${p === cur ? 'on' : p.to < d ? 'past' : ''}"><div class="card-h"><b>${esc(p.t)}</b><span class="sub small">${p.from.slice(5).replace('-', '/')}–${p.to.slice(5).replace('-', '/')}</span></div><p class="sub small">${esc(p.d)}</p></div>`).join('');
   const wd = ['日', '一', '二', '三', '四', '五', '六'];
+  const mon = mondayOf(d);
+  const week = [0, 1, 2, 3, 4, 5, 6].map((i) => addDays(mon, i));
+  const cell = (w, day) => { const t = tasksFor(w, day); return t.main ? `<b>${esc(t.main.title)}</b><br>${esc(t.main.text)}` : '休息'; };
   const sched = `<table class="tbl"><thead><tr><th></th>${PEOPLE.map((w) => `<th>${nm(w)}</th>`).join('')}</tr></thead><tbody>
-    ${[1, 2, 3, 4, 5, 6, 0].map((i) => `<tr class="${dow(d) === i ? 'on' : ''}"><th>週${wd[i]}</th>${PEOPLE.map((w) => `<td>${SCHEDULE[i] ? esc(SCHEDULE[i][w][1]) : '休息（做任一項也算）'}</td>`).join('')}</tr>`).join('')}
+    ${week.map((day) => `<tr class="${day === d ? 'on' : ''}"><th>週${wd[dow(day)]}</th>${PEOPLE.map((w) => `<td>${cell(w, day)}</td>`).join('')}</tr>`).join('')}
   </tbody></table>`;
   const upcoming = SPECIAL.filter((s) => s.to >= d).map((s) => `<li><b>${esc(s.t)}</b>（${s.from.slice(5).replace('-', '/')}–${s.to.slice(5).replace('-', '/')}）${esc(s.d)}</li>`).join('');
-  const mocks = Object.values(S.logs || {}).filter((l) => l.kind === 'mock' && l.mock).sort((a, b) => b.date.localeCompare(a.date));
-  const mockRows = mocks.map((l) => `<tr><td>${l.date.slice(5).replace('-', '/')}</td><td>${nm(l.who)}</td><td>${l.mock.L}</td><td>${l.mock.R}</td><td>${l.mock.W}</td><td>${l.mock.S}</td><td><b>${overallBand(l.mock)}</b></td></tr>`).join('');
-  const best = (w) => { const b = mocks.filter((l) => l.who === w).map((l) => overallBand(l.mock)); return b.length ? Math.max(...b) : '—'; };
-  const inp = (k2, lab) => `<label class="mini"><span>${lab}</span><input type="number" min="0" max="9" step="0.5" data-draft="mock-${k2}" value="${esc(ui.drafts['mock-' + k2] || '')}"></label>`;
+  const sets = C.sets.slice().sort((a, b) => b.date.localeCompare(a.date));
+  const v = (m, k) => (m.parts[k] !== undefined ? m.parts[k] : '—');
+  const mockRows = sets.map((m) => `<tr><td>${m.date.slice(5).replace('-', '/')}</td><td>${nm(m.who)}</td>${SUBJECTS.map(([k]) => `<td>${v(m, k)}</td>`).join('')}<td><b>${m.complete ? m.overall : '未填完'}</b></td></tr>`).join('');
+  const open = C.sets.filter((m) => m.who === me && !m.complete);
+  const target = ui.drafts['mock-set'] || (open[0] ? open[0].set : 'new');
+  const openSet = open.find((m) => m.set === target);
+  const inp = (k, lab) => {
+    const done = openSet && openSet.parts[k] !== undefined;
+    return `<label class="mini"><span>${lab}</span>${done ? `<input value="${openSet.parts[k]}" disabled>` : `<input type="number" min="0" max="9" step="0.5" data-draft="mock-${k}" value="${esc(ui.drafts['mock-' + k] || '')}">`}</label>`;
+  };
   return `<h1 class="page-h">計畫與模考</h1>
-    <p class="sub">考試 ${st.exam.replace(/-/g, '/')}，還有 ${daysBetween(d, st.exam)} 天。目標：${nm('a')} ${st.targets.a}・${nm('b')} ${st.targets.b}</p>
+    <p class="sub">${ex ? `考試 ${ex.replace(/-/g, '/')}，還有 ${daysBetween(d, ex)} 天。` : '考完了！'}每科最低分目標：${nm('a')} ${st.targets.a}・${nm('b')} ${st.targets.b}</p>
     <div class="cols">
       <div class="col-a">
-        <div class="card"><h3>四個章節</h3>${chapters}</div>
-        <div class="card"><h3>每週課表</h3><p class="sub small">程度不同所以內容不同，但完成拿的星星一樣。</p>${sched}</div>
+        <div class="card"><h3>這週的課表${cur ? `（${esc(cur.t)}）` : ''}</h3><p class="sub small">程度不同所以內容不同，但完成拿的星星一樣。口說要錄音才算完成；寫作貼上內容 +${STARS.proof}。</p>${sched}</div>
+        <div class="card"><h3>階段</h3><p class="sub small">課表會依日期自動換。</p>${phases}</div>
       </div>
       <div class="col-b">
-        <div class="card"><h3>記一次整套模考（+${STARS.mock} 星）</h3>
-          <p class="sub small">四科都做完、計時進行再記。分數填 0–9，可以有 .5。</p>
-          <div class="row wrap">${inp('L', '聽')}${inp('R', '讀')}${inp('W', '寫')}${inp('S', '說')}</div>
-          <button class="btn primary" data-act="saveMock">記錄 ${nm(me)} 的模考</button>
+        <div class="card"><h3>記模考成績</h3>
+          <p class="sub small">可以分次填，同一套四科都填了才算總分，並拿 ${STARS.mock} 顆星星。分數 0–9，可以有 .5。</p>
+          ${open.length ? `<label class="lbl">要填哪一套？</label><select data-draft="mock-set" data-rerender="1">${open.map((m) => `<option value="${esc(m.set)}" ${target === m.set ? 'selected' : ''}>${m.date.slice(5).replace('-', '/')} 那套（還沒填完）</option>`).join('')}<option value="new" ${target === 'new' ? 'selected' : ''}>新的一套</option></select>` : ''}
+          <div class="row wrap">${SUBJECTS.map(([k, n]) => inp(k, n)).join('')}</div>
+          <button class="btn primary" data-act="saveMock" data-set="${esc(target)}">記錄 ${nm(me)} 的成績</button>
         </div>
+        ${weakCard()}
         <div class="card"><h3>模考紀錄</h3>
-          <p class="sub small">最佳總分：${nm('a')} ${best('a')}（目標 ${st.targets.a}）・${nm('b')} ${best('b')}（目標 ${st.targets.b}）</p>
-          ${mockRows ? `<table class="tbl"><thead><tr><th>日期</th><th>誰</th><th>聽</th><th>讀</th><th>寫</th><th>說</th><th>總分</th></tr></thead><tbody>${mockRows}</tbody></table>` : '<p class="sub small">還沒有模考紀錄。第三章開始每週六一套。</p>'}
+          ${mockRows ? `<table class="tbl"><thead><tr><th>日期</th><th>誰</th>${['聽', '讀', '寫', '說'].map((n) => `<th>${n}</th>`).join('')}<th>總分</th></tr></thead><tbody>${mockRows}</tbody></table>` : '<p class="sub small">還沒有模考紀錄。摸底週的週六（12/26）兩人各做一套。</p>'}
         </div>
         <div class="card"><h3>各自的重點</h3>${PEOPLE.map((w) => `<p><b>${nm(w)}</b>：${esc(DIVISION[w])}</p>`).join('')}</div>
         ${upcoming ? `<div class="card"><h3>特別週</h3><ul class="plain">${upcoming}</ul></div>` : ''}
@@ -487,8 +526,8 @@ function viewRewards() {
         <div class="card"><h3>星星怎麼拿</h3><ul class="plain">
           <li>今天兩項都完成 ${STARS.both} 顆，只完成一項 ${STARS.one} 顆</li>
           <li>兩人同一天都完成，各再加 ${STARS.couple} 顆</li>
-          <li>寫作貼作文、口說寫心得，每天 +${STARS.proof}</li>
-          <li>整套模考並記成績 +${STARS.mock}</li>
+          <li>寫作日貼上寫的內容，每天 +${STARS.proof}（口說要錄音才算完成）</li>
+          <li>一套模考四科成績都填完 +${STARS.mock}</li>
           <li>大約每 ${STARS.chestEvery} 次打卡開到一個驚喜寶箱 +${STARS.chest}</li>
           <li>連續 ${STREAK_CHESTS.join('、')} 天各開一個大寶箱 +${STARS.bigChest}</li>
           <li>斷掉後回來的第一天，星星加倍</li></ul>
@@ -533,8 +572,9 @@ function viewSettings() {
           <p>現在是 <b>${nm(me)}</b> 在用這台電腦。<button class="link" data-act="switchMe" data-w="${other(me)}">換成 ${nm(other(me))}</button></p>
           ${FIXED ? '' : '<button class="link" data-act="leaveRoom">換一個房間代碼</button>'}</div>
         <div class="card"><h3>名字、目標、考試日</h3>
-          ${PEOPLE.map((w) => `<div class="row wrap"><label class="mini wide"><span>暱稱</span><input data-draft="set-name-${w}" value="${f('set-name-' + w, st.names[w])}"></label><label class="mini"><span>目標</span><input type="number" step="0.5" min="4" max="9" data-draft="set-target-${w}" value="${f('set-target-' + w, st.targets[w])}"></label></div>`).join('')}
-          <label class="mini wide"><span>考試日</span><input type="date" data-draft="set-exam" value="${f('set-exam', st.exam)}"></label>
+          ${PEOPLE.map((w) => `<div class="row wrap"><label class="mini wide"><span>暱稱</span><input data-draft="set-name-${w}" value="${f('set-name-' + w, st.names[w])}"></label><label class="mini"><span>每科最低分</span><input type="number" step="0.5" min="4" max="9" data-draft="set-target-${w}" value="${f('set-target-' + w, st.targets[w])}"></label></div>`).join('')}
+          <div class="row wrap"><label class="mini wide"><span>考試日</span><input type="date" data-draft="set-exam" value="${f('set-exam', st.exam)}"></label>
+          <label class="mini wide"><span>第二次考試（選填）</span><input type="date" data-draft="set-exam2" value="${f('set-exam2', st.exam2 || '')}"></label></div>
           <h4>每週合作目標的獎勵（${WEEK_GOAL_STEPS.join(' / ')} 次）</h4>
           ${st.weekRewards.map((r, i) => `<input class="full" data-draft="set-week-${i}" value="${f('set-week-' + i, r)}">`).join('')}
           <h4>每間房完工的大獎</h4>
@@ -643,30 +683,46 @@ const act = {
     const kinds = k === 'vocab' ? ['vocab'] : ['main', 'custom'];
     for (const l of Object.values(S.logs || {})) if (l.who === me && l.date === d && kinds.includes(l.kind)) await store.remove('logs', l.id);
   },
-  async saveMain(el) {
-    const skill = el.dataset.skill;
-    const proofText = (ui.drafts['main-proof'] || '').trim();
-    const t = tasksFor(me, today());
-    await addLog('main', { skill, text: t.main?.text || '', note: (ui.drafts['main-note'] || '').trim(), proof: proofText.length >= 20, proofText: proofText || undefined });
-    ui.drafts['main-note'] = ''; ui.drafts['main-proof'] = ''; ui.open.main = false; render();
+  async saveMain() {
+    const t = tasksFor(me, today()).main;
+    if (!t) return;
+    const recorded = ui.drafts['main-rec'] === 'on';
+    if (t.record && !recorded) { toast('口說要錄音才算完成，錄完勾「我已經錄音了」'); return; }
+    const proofText = t.proof ? (ui.drafts['main-proof'] || '').trim() : '';
+    await addLog('main', {
+      skill: t.skill, title: t.title, text: t.text, note: (ui.drafts['main-note'] || '').trim(),
+      recorded: t.record ? true : undefined, proof: proofText.length >= 20, proofText: proofText || undefined
+    });
+    for (const k of ['main-note', 'main-proof', 'main-rec']) ui.drafts[k] = '';
+    ui.open.main = false; render();
   },
   async saveCustom() {
     const note = (ui.drafts['custom-note'] || '').trim();
     if (!note) { toast('寫一下做了什麼'); return; }
-    const proofText = (ui.drafts['custom-proof'] || '').trim();
-    await addLog('custom', { skill: ui.drafts['custom-skill'] || 'listen', note, proof: proofText.length >= 20, proofText: proofText || undefined });
-    ui.drafts['custom-note'] = ''; ui.drafts['custom-proof'] = ''; ui.open.custom = false; render();
+    const skill = ui.drafts['custom-skill'] || 'listen';
+    const recorded = ui.drafts['custom-rec'] === 'on';
+    if (skill === 'speak' && !recorded) { toast('口說要錄音才算完成，錄完勾「我已經錄音了」'); return; }
+    const proofText = skill === 'speak' ? '' : (ui.drafts['custom-proof'] || '').trim();
+    await addLog('custom', { skill, title: SKILLS[skill], note, recorded: recorded || undefined, proof: proofText.length >= 20, proofText: proofText || undefined });
+    for (const k of ['custom-note', 'custom-proof', 'custom-rec']) ui.drafts[k] = '';
+    ui.open.custom = false; render();
   },
-  async saveMock() {
+  async saveMock(el) {
+    const set = el.dataset.set === 'new' || !el.dataset.set ? `m${Date.now().toString(36)}` : el.dataset.set;
     const m = {};
-    for (const k of ['L', 'R', 'W', 'S']) {
-      const v = Number(ui.drafts['mock-' + k]);
-      if (!(v >= 0 && v <= 9) || ui.drafts['mock-' + k] === '' || ui.drafts['mock-' + k] == null) { toast('四科分數都要填（0–9）'); return; }
+    for (const [k, n] of SUBJECTS) {
+      const raw = ui.drafts['mock-' + k];
+      if (raw === undefined || raw === null || raw === '') continue;
+      const v = Number(raw);
+      if (!(v >= 0 && v <= 9)) { toast(`${n}分數要在 0–9 之間`); return; }
       m[k] = Math.round(v * 2) / 2;
     }
-    await addLog('mock', { skill: 'mock', mock: m, note: `總分 ${overallBand(m)}` });
-    for (const k of ['L', 'R', 'W', 'S']) ui.drafts['mock-' + k] = '';
-    toast(`記好了！總分 ${overallBand(m)}，+${STARS.mock} 顆星星`);
+    if (!Object.keys(m).length) { toast('至少填一科'); return; }
+    await addLog('mock', { skill: 'mock', set, mock: m, note: SUBJECTS.filter(([k]) => m[k] !== undefined).map(([k, n]) => `${n} ${m[k]}`).join('、') });
+    for (const [k] of SUBJECTS) ui.drafts['mock-' + k] = '';
+    ui.drafts['mock-set'] = '';
+    const done = C.sets.find((x) => x.who === me && x.set === set);
+    toast(done?.complete ? `四科都填完了！總分 ${done.overall}，+${STARS.mock} 顆星星` : '記好了，其他科之後再填');
     render();
   },
   async redeem(el) {
@@ -693,6 +749,7 @@ const act = {
       names: Object.fromEntries(PEOPLE.map((w) => [w, String(g('set-name-' + w, st.names[w])).trim().slice(0, 12) || st.names[w]])),
       targets: Object.fromEntries(PEOPLE.map((w) => [w, num('set-target-' + w, st.targets[w])])),
       exam: /^\d{4}-\d{2}-\d{2}$/.test(g('set-exam', st.exam)) ? g('set-exam', st.exam) : st.exam,
+      exam2: /^\d{4}-\d{2}-\d{2}$/.test(g('set-exam2', st.exam2 || '')) ? g('set-exam2', st.exam2) : '',
       weekRewards: st.weekRewards.map((r, i) => String(g('set-week-' + i, r)).trim() || r),
       roomRewards: st.roomRewards.map((r, i) => String(g('set-room-' + i, r)).trim() || r)
     };
@@ -716,13 +773,16 @@ document.addEventListener('click', (e) => {
   const f = act[el.dataset.act];
   if (f) { e.preventDefault(); f(el); }
 });
+const draftVal = (el) => (el.type === 'checkbox' ? (el.checked ? 'on' : '') : el.value);
 document.addEventListener('input', (e) => {
   const k = e.target.dataset?.draft;
-  if (k) ui.drafts[k] = e.target.value;
+  if (k) ui.drafts[k] = draftVal(e.target);
 });
 document.addEventListener('change', (e) => {
   const k = e.target.dataset?.draft;
-  if (k) ui.drafts[k] = e.target.value;
+  if (!k) return;
+  ui.drafts[k] = draftVal(e.target);
+  if (e.target.dataset.rerender) { e.target.blur(); render(); }
 });
 document.addEventListener('keydown', (e) => {
   if (e.key === 'Escape' && ui.popups.length) act.closePop();

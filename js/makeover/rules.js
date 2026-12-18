@@ -3,7 +3,7 @@
 // 好處：之後改規則或數字，已經存的進度不會不見，只是重新算一次。
 import {
   STARS, STREAK_CHESTS, LEAVE_PER_MONTH, ROOMS, SLOTS, WARDROBE, SCHEDULE, SPECIAL,
-  CHAPTERS, PLAN_START, WEEK_GOAL_STEPS, TIERS, BOTS, PEOPLE
+  PHASES, WEEK_ONE, VOCAB, SUBJECTS, WEEK_GOAL_STEPS, TIERS, BOTS, PEOPLE
 } from './data.js';
 
 /* ---------- 日期小工具（一律用本地時間，避免台灣早上變成昨天） ---------- */
@@ -36,9 +36,44 @@ const TASK_KINDS = new Set(['vocab', 'main', 'custom', 'mock']);
 const isChest = (log) => TASK_KINDS.has(log.kind) && hash(log.id) % STARS.chestEvery === 0;
 
 /* ---------- 今天的任務 ---------- */
+export const phaseFor = (date) => PHASES.find((p) => date >= p.from && date <= p.to) || null;
+export const weekNo = (date) => Math.floor(daysBetween(WEEK_ONE, mondayOf(date)) / 7) + 1;
+
 export function tasksFor(who, date) {
-  const s = SCHEDULE[dow(date)];
-  return { vocab: '單字卡 15 分鐘', main: s ? { skill: s[who][0], text: s[who][1] } : null, sunday: !s };
+  const wd = dow(date);
+  const ph = phaseFor(date);
+  if (wd === 0) return { vocab: VOCAB, main: null, sunday: true, phase: ph };
+  let m = SCHEDULE[wd][who];
+  if (!Array.isArray(m)) m = Math.abs(weekNo(date)) % 2 === 1 ? m.odd : m.even;
+  if (ph?.all) m = ph.all;
+  else if (wd === 6 && ph?.sat) m = ph.sat;
+  else if (wd === 1 && who === 'b' && ph?.bMon) m = ph.bMon;
+  const [skill, title, base] = m;
+  const text = skill === 'speak' && ph?.speakNote ? base + ph.speakNote : base;
+  return {
+    vocab: VOCAB, sunday: false, phase: ph,
+    main: { skill, title, text, record: skill === 'speak', proof: skill === 'write', mock: skill === 'mock' }
+  };
+}
+
+// 主練習算不算完成：口說要勾「已錄音」，模考有記任何一科就算
+export const countsAsMain = (l) =>
+  l.kind === 'mock' || ((l.kind === 'main' || l.kind === 'custom') && (l.skill !== 'speak' || !!l.recorded));
+
+// 模考：同一套可以分好幾次填（set 相同），四科都填了才算總分、才給模考星星
+export function mockSets(logs) {
+  const sets = {};
+  for (const l of logs) {
+    if (l.kind !== 'mock' || !l.mock) continue;
+    const k = `${l.who}|${l.set || l.id}`;
+    const m = (sets[k] ||= { who: l.who, set: l.set || l.id, date: l.date, parts: {}, doneDate: null, doneLog: null });
+    for (const [s] of SUBJECTS) {
+      const v = l.mock[s];
+      if (v !== undefined && v !== null && v !== '') m.parts[s] = Number(v);
+    }
+    if (!m.doneDate && SUBJECTS.every(([s]) => m.parts[s] !== undefined)) { m.doneDate = l.date; m.doneLog = l.id; }
+  }
+  return Object.values(sets).map((m) => ({ ...m, complete: !!m.doneDate, overall: m.doneDate ? overallBand(m.parts) : null }));
 }
 
 /* ---------- 主計算 ---------- */
@@ -55,7 +90,7 @@ export function compute(state, today) {
   const items = (who, date) => {
     const ls = byPerson[who][date] || [];
     const vocab = ls.some((l) => l.kind === 'vocab');
-    const main = ls.some((l) => l.kind === 'main' || l.kind === 'custom' || l.kind === 'mock');
+    const main = ls.some(countsAsMain);
     const sp = specialFor(date);
     const both = (vocab && main) || (vocab && !!sp?.light) || (dow(date) === 0 && (vocab || main));
     return { vocab, main, both, count: both ? 2 : (vocab || main ? 1 : 0) };
@@ -105,6 +140,8 @@ export function compute(state, today) {
   const streak = { a: streakOf(status.a), b: streakOf(status.b) };
   const coupleStreak = streakOf(coupleStatus);
 
+  const sets = mockSets(logs);
+
   // 每人每天拿到的星星（明細）
   const dayStars = { a: {}, b: {} };
   const totals = { a: 0, b: 0 };
@@ -115,8 +152,8 @@ export function compute(state, today) {
       let couple = it.both && items(other(who), date).both ? STARS.couple : 0;
       const comeback = streak[who].comeback.has(date);
       if (comeback) { base *= 2; couple *= 2; }
-      const proof = ls.some((l) => l.proof) ? STARS.proof : 0;
-      const mock = ls.filter((l) => l.kind === 'mock').length * STARS.mock;
+      const proof = ls.some((l) => l.proof && l.skill !== 'speak') ? STARS.proof : 0;
+      const mock = sets.filter((m) => m.who === who && m.doneDate === date).length * STARS.mock;
       const chests = ls.filter(isChest).length * STARS.chest;
       const onboard = ls.some((l) => l.kind === 'onboard') ? STARS.onboard : 0;
       const sum = base + couple + proof + mock + chests + onboard;
@@ -155,7 +192,7 @@ export function compute(state, today) {
   for (const who of PEOPLE) {
     const mine = logs.filter((l) => l.who === who);
     const cnt = (sk) => mine.filter((l) => (l.kind === 'main' || l.kind === 'custom') && l.skill === sk).length;
-    const mocks = mine.filter((l) => l.kind === 'mock' && l.mock).map((l) => overallBand(l.mock));
+    const mocks = sets.filter((m) => m.who === who && m.complete).sort((x, y) => x.doneDate.localeCompare(y.doneDate)).map((m) => m.overall);
     milestones[who] = {
       first: Object.values(status[who]).includes('done'),
       write1: cnt('write') >= 1,
@@ -193,7 +230,15 @@ export function compute(state, today) {
   const thisMonth = today.slice(0, 7);
   const leaveLeft = { a: LEAVE_PER_MONTH - (leaveUsed.a[thisMonth] || 0), b: LEAVE_PER_MONTH - (leaveUsed.b[thisMonth] || 0) };
 
+  // 每科最新成績（不管那套有沒有填完）
+  const latest = { a: {}, b: {} };
+  for (const l of logs) {
+    if (l.kind !== 'mock' || !l.mock || !latest[l.who]) continue;
+    for (const [s] of SUBJECTS) { const v = l.mock[s]; if (v !== undefined && v !== null && v !== '') latest[l.who][s] = Number(v); }
+  }
+
   return {
+    sets, latest,
     items, status, coupleStatus, streak, coupleStreak, dayStars, totals, earned, spent, balance,
     house, milestones, wardrobe, week, league, leaveLeft, firstDate,
     chestFor: isChest
@@ -254,17 +299,4 @@ export function computeLeague(dayStars, firstDate, today) {
   const elapsed = daysBetween(thisMon, today) + 1;
   const current = standings(thisMon, fracFor(thisMon, today));
   return { current, history, daysLeft: 7 - elapsed, monday: thisMon };
-}
-
-/* ---------- 讀書計畫 ---------- */
-export function chapterRange(i, exam) {
-  const span = daysBetween(PLAN_START, exam);
-  const a = addDays(PLAN_START, Math.round(span * CHAPTERS[i].f));
-  const b = i < CHAPTERS.length - 1 ? addDays(PLAN_START, Math.round(span * CHAPTERS[i + 1].f) - 1) : exam;
-  return [a, b];
-}
-export function chapterIndex(today, exam) {
-  let k = 0;
-  CHAPTERS.forEach((_, i) => { if (today >= chapterRange(i, exam)[0]) k = i; });
-  return k;
 }
