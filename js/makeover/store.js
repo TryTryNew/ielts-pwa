@@ -7,19 +7,9 @@ import {
 } from "https://www.gstatic.com/firebasejs/10.8.0/firebase-firestore.js";
 import { signInAnonymously, onAuthStateChanged } from "https://www.gstatic.com/firebasejs/10.8.0/firebase-auth.js";
 
-export const COLS = ['logs', 'picks', 'outfits', 'redeems', 'notes', 'settings'];
+import { COLS, emptyState } from './store-common.js';
+export { COLS, emptyState, newRoomCode, cleanCode } from './store-common.js';
 const LOCAL_KEY = (room) => `makeover-data-${room}`;
-
-export function emptyState() {
-  return Object.fromEntries(COLS.map((c) => [c, {}]));
-}
-
-export function newRoomCode() {
-  const words = ['ROSE', 'MINT', 'SUNNY', 'LONDON', 'SYDNEY', 'TULIP', 'MAPLE', 'OCEAN'];
-  const w = words[Math.floor(Math.random() * words.length)];
-  return `${w}-${Math.floor(1000 + Math.random() * 9000)}`;
-}
-export const cleanCode = (s) => String(s || '').trim().toUpperCase().replace(/[^A-Z0-9-]/g, '').slice(0, 24);
 
 export function createStore(room, onChange) {
   const state = emptyState();

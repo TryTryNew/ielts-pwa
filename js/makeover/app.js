@@ -13,9 +13,12 @@ import { houseSVG, avatarSVG } from './draw.js';
 
 const $app = document.getElementById('app');
 const ROOM_KEY = 'makeover-room';
+const VOCAB_URL = window.MAKEOVER_VOCAB_URL || './index.html';
 const ME_KEY = (c) => `makeover-me-${c}`;
 
-let code = cleanCode(localStorage.getItem(ROOM_KEY) || '');
+// Claude 頁面版：頁面本身就是兩人的家，固定房間、不用輸入代碼
+const FIXED = window.MAKEOVER_ROOM ? cleanCode(window.MAKEOVER_ROOM) : '';
+let code = FIXED || cleanCode(localStorage.getItem(ROOM_KEY) || '');
 let me = code ? localStorage.getItem(ME_KEY(code)) : null;
 let store = null;
 let S = null;      // 原始資料
@@ -105,7 +108,7 @@ function draw() {
         ${VIEWS.map(([k, t, p]) => `<a href="#${k}" class="nav ${k === view ? 'on' : ''}" ${k === view ? 'aria-current="page"' : ''}>${icon(p)}<span>${t}</span></a>`).join('')}
         <div class="side-foot">
           ${modeBadge()}
-          <a class="nav small" href="./index.html">${icon('<path d="M4 6h16M4 12h16M4 18h10"/>')}<span>單字卡</span></a>
+          <a class="nav small" href="${VOCAB_URL}" target="_blank" rel="noopener">${icon('<path d="M4 6h16M4 12h16M4 18h10"/>')}<span>單字卡</span></a>
           <div class="who-switch" role="group" aria-label="現在是誰在用">
             ${PEOPLE.map((w) => `<button data-act="switchMe" data-w="${w}" class="${w === me ? 'on' : ''}" aria-pressed="${w === me}">${nm(w)}</button>`).join('')}
           </div>
@@ -124,6 +127,8 @@ function modeBadge() {
 }
 function rulesBanner() {
   if (info.mode !== 'local') return '';
+  if (info.why === 'noaccess') return `<div class="banner"><b>你目前只能看、不能存。</b>請頁面擁有者在右上角「分享」把你的權限改成可以編輯（Contributor 或 Editor），重新整理就好。現在的紀錄先存在這台電腦。</div>`;
+  if (info.why === 'noclaude') return `<div class="banner soft">這裡連不到 Claude 的共用資料庫（可能沒登入），紀錄先存在這台電腦，不會同步給對方。</div>`;
   if (info.why === 'rules') return `
     <div class="banner">
       <b>還沒辦法兩人同步：Firebase 還差一條規則。</b>
@@ -275,7 +280,7 @@ function taskCard() {
       <div><b>1. ${t.vocab}</b><div class="sub small">用 FSRS 單字卡，複習到的就算。</div></div>
       ${it.vocab
         ? `<span class="ok">已完成 ✓</span><button class="link" data-act="undo" data-k="vocab">復原</button>`
-        : `<a class="btn" href="./index.html" target="_blank" rel="noopener">去背單字</a><button class="btn primary" data-act="done" data-k="vocab">完成</button>`}
+        : `<a class="btn" href="${VOCAB_URL}" target="_blank" rel="noopener">去背單字</a><button class="btn primary" data-act="done" data-k="vocab">完成</button>`}
     </div>`;
   let mainRow;
   if (mainLog) {
@@ -522,10 +527,11 @@ function viewSettings() {
       </div>
       <div class="col-b">
         <div class="card"><h3>你們的家</h3>
-          <p>房間代碼：<b class="code">${esc(code)}</b> <button class="link" data-act="copyCode">複製</button></p>
+          ${FIXED ? `<p class="sub small">這個頁面就是你們兩個人的家，分享給對方（權限選可以編輯）就會同步。</p>` : `<p>房間代碼：<b class="code">${esc(code)}</b> <button class="link" data-act="copyCode">複製</button></p>
           <p class="sub small">另一個人在他的電腦打開這頁，輸入這組代碼就會看到同一個家。${info.mode === 'cloud' ? '' : '（要先加好 Firebase 規則才會同步）'}</p>
+          `}
           <p>現在是 <b>${nm(me)}</b> 在用這台電腦。<button class="link" data-act="switchMe" data-w="${other(me)}">換成 ${nm(other(me))}</button></p>
-          <button class="link" data-act="leaveRoom">換一個房間代碼</button></div>
+          ${FIXED ? '' : '<button class="link" data-act="leaveRoom">換一個房間代碼</button>'}</div>
         <div class="card"><h3>名字、目標、考試日</h3>
           ${PEOPLE.map((w) => `<div class="row wrap"><label class="mini wide"><span>暱稱</span><input data-draft="set-name-${w}" value="${f('set-name-' + w, st.names[w])}"></label><label class="mini"><span>目標</span><input type="number" step="0.5" min="4" max="9" data-draft="set-target-${w}" value="${f('set-target-' + w, st.targets[w])}"></label></div>`).join('')}
           <label class="mini wide"><span>考試日</span><input type="date" data-draft="set-exam" value="${f('set-exam', st.exam)}"></label>
