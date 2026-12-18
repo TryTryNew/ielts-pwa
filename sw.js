@@ -4,7 +4,8 @@
 // 提醒：名單上只要有一個檔案抓不到，整個離線快取就裝不起來，所以名單必須和實際檔案一致。
 // 歷史：v1 用 cache.addAll 一次抓「自己的檔案＋別人網站的檔案」，
 // Tailwind 網站擋掉，整批失敗，Service Worker 作廢，離線就打不開。
-const CACHE_NAME = 'ielts-pwa-v5';
+// v6 變更：新增雅思大改造頁 makeover.html 和 js/makeover/ 六個檔案。
+const CACHE_NAME = 'ielts-pwa-v6';
 
 // 1) 自己網站的檔案：一定要存到。哪一個失敗，錯誤訊息會直接寫出檔名
 const LOCAL_ASSETS = [
@@ -29,7 +30,13 @@ const LOCAL_ASSETS = [
   './js/ui/review.js',
   './js/ui/analytics.js',
   './js/ui/database.js',
-  './js/ui/modals.js'
+  './js/ui/modals.js',
+  './makeover.html',
+  './js/makeover/app.js',
+  './js/makeover/data.js',
+  './js/makeover/rules.js',
+  './js/makeover/store.js',
+  './js/makeover/draw.js'
 ];
 
 // 2) 別人網站的檔案：盡量存，存不到就跳過，不拖垮整個安裝
