@@ -18,6 +18,9 @@ A flashcard app I built for my own IELTS preparation. It is a **PWA** (Progressi
 
 Live site: https://ielts-pwa-eight.vercel.app
 
+### How I built it (and how I used AI)
+I designed the features and decided the rules myself: what a card is, how sections and Cambridge book/test/part tags work, and how offline writes and cloud sync should merge. I used AI tools (Claude) to draft code, explain errors, and review my changes. I tested each change by hand, found bugs (for example the UTC date bug and the offline Service Worker failure in the changelog below), and decided how to fix them. The app is also designed to work with AI: you can ask an AI to generate cards and import them as JSON.
+
 ### For developers: run it locally
 Regular users only need the link above. To work on the code, serve the project folder with a local server. Opening `index.html` by double-clicking won't work, because browsers block ES modules and Service Workers on `file://` pages. There is no build step.
 
@@ -102,6 +105,9 @@ HTML, JavaScript (ES modules), Tailwind CSS, Lucide icons, Firebase Authenticati
 - Google 登入後，卡片同步到雲端（Firebase）
 
 線上版：https://ielts-pwa-eight.vercel.app
+
+### 我怎麼做的（以及怎麼用 AI）
+功能和規則是我自己決定的：卡片是什麼、科目與劍橋 C／T／P 標註怎麼設計、離線寫入和雲端同步要怎麼合併。我用 AI 工具（Claude）幫忙寫程式初稿、解釋錯誤訊息、檢查我的修改。每次修改後我自己手動測試、找出問題（例如下方記錄的 UTC 日期錯誤、離線 Service Worker 失敗），再決定怎麼修。App 本身也設計成可以搭配 AI：請 AI 產生卡片，再用 JSON 一次匯入。
 
 ### 給開發者：在自己電腦上測試
 一般使用者直接打開上面的網址就好。如果要修改程式，請在專案資料夾開一個本機伺服器。不能直接雙擊 `index.html`，因為瀏覽器在 `file://` 模式下會擋掉模組和離線功能。這個專案不需要建置（打包）步驟。
