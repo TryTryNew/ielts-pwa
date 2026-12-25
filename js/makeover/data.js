@@ -24,7 +24,8 @@ export const STARS = {
   chest: 3,       // 驚喜寶箱
   chestEvery: 5,  // 大約每 5 次完成開一個
   bigChest: 10,   // 連續 7、14、30 天的大寶箱
-  onboard: 5      // 第一次打開寫下目標
+  onboard: 5,     // 第一次打開寫下目標
+  drill: 1        // 文法挑戰（每天最多一次）
 };
 export const STREAK_CHESTS = [7, 14, 30];
 export const LEAVE_PER_MONTH = 2;
@@ -135,3 +136,19 @@ export const BOTS = [
   ['Mina', 1.35], ['Kenji', 1.2], ['Sophie', 1.1], ['Leo', 1.0],
   ['Ana', 0.92], ['Tom', 0.82], ['Yuki', 0.7], ['Ben', 0.55]
 ];
+
+// 程度（給 AI 考官參考）
+export const LEVEL = {
+  a: 'about B2; reading and listening are strong; writing and speaking are weaker; often drops letters when spelling',
+  b: 'about B1; needs vocabulary and grammar accuracy (tenses, articles, plurals) first; often drops letters when spelling'
+};
+
+// 各階段的短期目標（總覽頁顯示）
+export const PHASE_GOALS = {
+  摸底週: { a: ['完成一套完整模考，記下四科', '找出離 7 最遠的一科'], b: ['完成一套完整模考，記下四科', '找出離 6.5 最遠的一科'] },
+  打基礎: { a: ['錯字本保持在 20 個字以內', '每週 2 篇作文給 AI 考官批改，寫作估分到 6.5', '口說每次都錄音並聽回放'], b: ['拼字每天 15 分鐘不中斷', '每週 3 次文法挑戰，答對率 80%', '寫作開頭段＋主體段結構穩定'] },
+  強化: { a: ['寫作估分到 7，四項沒有低於 6.5', '口說 Part 3 能延伸 4 句以上', '用雅思哥 1–4 月新題備好 Part 2 素材'], b: ['寫完整一篇 Task 2，估分 6', '口說 Part 1 每題 3 句以上不卡', '易拼錯字庫全部進到第 3 格以上'] },
+  衝刺: { a: ['每週六整套限時模考，四科都 ≥ 7', '錯字本清空'], b: ['每週六整套限時模考，四科都 ≥ 6.5', '錯字本清空'] },
+  考前: { a: ['只複習錯字本、作文錯誤和口說素材', '調作息，熟悉電腦考介面'], b: ['只複習錯字本、作文錯誤和口說素材', '調作息，熟悉電腦考介面'] },
+  二次考試準備: { a: ['補強上次最低的一科'], b: ['補強上次最低的一科'] }
+};

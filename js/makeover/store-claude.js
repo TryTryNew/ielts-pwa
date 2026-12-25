@@ -17,6 +17,21 @@ export function createStore(room, onChange) {
     const j = JSON.parse(localStorage.getItem(LOCAL_KEY(room)) || 'null');
     if (j) for (const c of COLS) state[c] = j[c] || {};
   } catch (e) { /* 壞掉的本機資料就略過 */ }
+  // 這台電腦上原本的紀錄（共用資料庫還沒接上時存的），雲端是空的話會補傳上去
+  const localAtStart = JSON.parse(JSON.stringify(state));
+  const hasLocal = COLS.some((c) => Object.keys(localAtStart[c]).length);
+  let migrated = false;
+  const migrate = async () => {
+    migrated = true;
+    if (!hasLocal || COLS.some((c) => Object.keys(state[c]).length)) return;
+    for (const c of COLS) {
+      for (const [id, data] of Object.entries(localAtStart[c])) {
+        state[c][id] = data;
+        try { await db.doc(`duo/${room}/${c}/${id}`).set(data); } catch (e) { fail(e); return; }
+      }
+    }
+    emit();
+  };
   const emit = () => onChange(state, { mode, why });
   const goLocal = (w) => { mode = 'local'; why = w; emit(); };
   emit();
@@ -32,7 +47,7 @@ export function createStore(room, onChange) {
         snap.docs.forEach((d) => { o[d.id] = d.data(); });
         state[c] = o;
         if (!snap.metadata.fromCache) seen.add(c);
-        if (seen.size === COLS.length && mode !== 'local') { mode = 'cloud'; clearTimeout(timer); }
+        if (seen.size === COLS.length && mode !== 'local') { mode = 'cloud'; clearTimeout(timer); if (!migrated) migrate(); }
         saveLocal();
         emit();
       }, (e) => goLocal(e?.code === 'revoked' ? 'noaccess' : 'offline')));

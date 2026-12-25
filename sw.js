@@ -5,7 +5,7 @@
 // 歷史：v1 用 cache.addAll 一次抓「自己的檔案＋別人網站的檔案」，
 // Tailwind 網站擋掉，整批失敗，Service Worker 作廢，離線就打不開。
 // v6 變更：新增雅思大改造頁 makeover.html 和 js/makeover/ 的檔案。
-const CACHE_NAME = 'ielts-pwa-v6';
+const CACHE_NAME = 'ielts-pwa-v7';
 
 // 1) 自己網站的檔案：一定要存到。哪一個失敗，錯誤訊息會直接寫出檔名
 const LOCAL_ASSETS = [
@@ -37,7 +37,11 @@ const LOCAL_ASSETS = [
   './js/makeover/rules.js',
   './js/makeover/store.js',
   './js/makeover/store-common.js',
-  './js/makeover/draw.js'
+  './js/makeover/draw.js',
+  './js/makeover/words.js',
+  './js/makeover/spell.js',
+  './js/makeover/coach.js',
+  './js/makeover/speakbank.js'
 ];
 
 // 2) 別人網站的檔案：盡量存，存不到就跳過，不拖垮整個安裝

@@ -2,8 +2,15 @@
 // 資料流向：store（存兩人做了什麼）→ rules.compute（算星星、連續、名次）→ 這裡畫出來。
 import {
   DEFAULT_SETTINGS, PEOPLE, SLOTS, ROOMS, WARDROBE, MILESTONES, SKILLS, PHASES, SUBJECTS,
-  DIVISION, PROMPTS, TIERS, WEEK_GOAL_STEPS, STARS, STREAK_CHESTS, LEAVE_PER_MONTH, SPECIAL
+  DIVISION, PROMPTS, TIERS, WEEK_GOAL_STEPS, STARS, STREAK_CHESTS, LEAVE_PER_MONTH, SPECIAL,
+  PHASE_GOALS, LEVEL
 } from './data.js';
+import { WORD_SETS } from './words.js';
+import { SPEAK_BANK } from './speakbank.js';
+import {
+  GOAL_SEC, sameWord, diff, bookOf, wrongList, dueWrong, buildQueue, grade, addOwn, setName, WORD_TOTAL
+} from './spell.js';
+import { getSample, writingFeedback, speakingFeedback, grammarDrill, weeklyReport } from './coach.js';
 import {
   compute, ymd, addDays, daysBetween, other, tasksFor, specialFor, overallBand,
   phaseFor, mondayOf, countsAsMain, dow
@@ -30,6 +37,8 @@ const today = () => ymd(new Date());
 const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 const VIEWS = [
   ['today', '今日', '<rect x="4" y="5" width="16" height="15" rx="3"/><path d="M8 3v4M16 3v4M8 13l3 3 5-6"/>'],
+  ['overview', '總覽', '<path d="M4 5h16M4 12h16M4 19h10"/><circle cx="18" cy="19" r="2"/>'],
+  ['train', '特訓', '<path d="M13 3L4 14h7l-1 7 9-11h-7z"/>'],
   ['home', '我們的家', '<path d="M4 11l8-7 8 7v9H4z"/><path d="M10 20v-6h4v6"/>'],
   ['wardrobe', '衣櫃', '<path d="M9 4l3 2 3-2 5 3-2 4-2-1v10H8V10l-2 1-2-4z"/>'],
   ['league', '聯賽', '<path d="M8 4h8v5a4 4 0 0 1-8 0z"/><path d="M12 13v4M8 20h8M8 6H5a3 3 0 0 0 3 4M16 6h3a3 3 0 0 1-3 4"/>'],
@@ -105,7 +114,7 @@ function draw() {
   const v = (location.hash || '#today').slice(1);
   const view = VIEWS.some((x) => x[0] === v) ? v : 'today';
   const body = {
-    today: viewToday, home: viewHome, wardrobe: viewWardrobe, league: viewLeague,
+    today: viewToday, overview: viewOverview, train: viewTrain, home: viewHome, wardrobe: viewWardrobe, league: viewLeague,
     plan: viewPlan, rewards: viewRewards, settings: viewSettings
   }[view]();
   $app.innerHTML = `
@@ -124,6 +133,7 @@ function draw() {
       <main class="main">${rulesBanner()}${body}</main>
     </div>
     ${popupHTML()}`;
+  if (view === 'train' && ui.tab === 'spell' && ui.spell?.card) focusSpell();
 }
 
 function modeBadge() {
@@ -260,7 +270,7 @@ function progressCard() {
     const it = C.items(w, d);
     const st = it.both ? '今天完成！' : it.count ? '完成 1 項' : '還沒開始';
     return `<div class="prow ${w === me ? 'me' : ''}">
-      <b>${nm(w)}</b>${itemsDots(it.count)}<span class="sub small">${st}</span>
+      <b>${nm(w)}</b>${itemsDots(it.count)}<span class="sub small">${st}・拼字 ${Math.floor(spellSecToday(w) / 60)} 分</span>
       <span class="sub small right">連續 ${C.streak[w].current} 天・請假卡剩 ${C.leaveLeft[w]}/${LEAVE_PER_MONTH}</span>
     </div>`;
   }).join('');
@@ -287,8 +297,9 @@ function taskCard() {
       <div><b>1. ${esc(t.vocab.title)}</b><div class="sub small">${esc(t.vocab.text)}</div></div>
       ${it.vocab
         ? `<span class="ok">已完成 ✓</span><button class="link" data-act="undo" data-k="vocab">復原</button>`
-        : `<a class="btn" href="${VOCAB_URL}" target="_blank" rel="noopener">去單字卡</a><button class="btn primary" data-act="done" data-k="vocab">完成</button>`}
-    </div>`;
+        : `<button class="btn primary" data-act="goTrain" data-k="spell">開始拼字特訓</button>`}
+    </div>
+    ${it.vocab ? '' : `<div class="sub small sp-line">拼字 ${Math.floor(spellSecToday(me) / 60)}/15 分鐘，練滿自動打勾。<button class="link" data-act="done" data-k="vocab">已經在別的地方練完了</button></div>`}`;
   let mainRow;
   const m = t.main;
   if (mainLog) {
@@ -301,7 +312,7 @@ function taskCard() {
     const light = sp?.light ? `<div class="sub small">${esc(sp.t)}：這週只要單字就算完成，主練習有做更好。</div>` : '';
     mainRow = `<div class="task">
       <div><b>2. ${esc(m.title)}</b><div class="sub small">${esc(m.text)}</div>${light}</div>
-      ${m.mock ? `<a class="btn primary" href="#plan">記成績</a>` : `<button class="btn primary" data-act="toggle" data-k="main">完成</button>`}
+      ${m.mock ? `<a class="btn primary" href="#plan">記成績</a>` : `${m.proof && ai.ok ? `<button class="btn" data-act="goTrain" data-k="write">AI 批改</button>` : ''}${m.record ? `<button class="btn" data-act="goTrain" data-k="speak">AI 口說</button>` : ''}<button class="btn primary" data-act="toggle" data-k="main">完成</button>`}
     </div>
     ${ui.open.main && !m.mock ? `<div class="form">
       ${m.record ? `<label class="check"><input type="checkbox" data-draft="main-rec" ${ui.drafts['main-rec'] === 'on' ? 'checked' : ''}> <b>我已經錄音了</b>（口說要錄音才算完成，錄在手機裡就好）</label>` : ''}
@@ -512,7 +523,7 @@ function viewRewards() {
     return `<div class="rrow ${ok ? 'ok' : ''}"><span>${esc(r.n)}完工</span><b>${esc(st.roomRewards[i])}</b>
       ${ok ? `<button class="btn ${red(k) ? '' : 'primary'}" data-act="redeem" data-k="${k}">${red(k) ? '已兌現 ✓' : '兌現'}</button>` : '<span class="sub small">🔒</span>'}</div>`;
   }).join('');
-  const notes = Object.entries(S.notes || {}).filter(([id]) => !id.startsWith('goal_')).map(([, n]) => n).sort((a, b) => (b.ts || 0) - (a.ts || 0)).slice(0, 20);
+  const notes = Object.entries(S.notes || {}).filter(([id]) => !id.startsWith('goal_') && !id.startsWith('report_')).map(([, n]) => n).sort((a, b) => (b.ts || 0) - (a.ts || 0)).slice(0, 20);
   const goals = PEOPLE.filter((p) => S.notes?.[`goal_${p}`]).map((p) => `<p><b>${nm(p)}的目標</b>：${esc(S.notes[`goal_${p}`].text)}</p>`).join('');
   return `<h1 class="page-h">獎勵</h1>
     <div class="cols">
@@ -530,6 +541,7 @@ function viewRewards() {
           <li>一套模考四科成績都填完 +${STARS.mock}</li>
           <li>大約每 ${STARS.chestEvery} 次打卡開到一個驚喜寶箱 +${STARS.chest}</li>
           <li>連續 ${STREAK_CHESTS.join('、')} 天各開一個大寶箱 +${STARS.bigChest}</li>
+          <li>文法挑戰每天第一次完成 +${STARS.drill}</li>
           <li>斷掉後回來的第一天，星星加倍</li></ul>
           <p class="sub small">目前共賺 ${star}${C.earned}（${nm('a')} ${C.totals.a}・${nm('b')} ${C.totals.b}），花掉 ${C.spent}，剩 ${C.balance}。</p></div>
         <div class="card"><h3>寫給對方</h3>${goals}
@@ -583,6 +595,345 @@ function viewSettings() {
       </div>
     </div>`;
 }
+
+
+/* ======================================================================
+   總覽：每天、每週、每月、階段目標放在同一頁
+   ====================================================================== */
+function timelineSVG(d) {
+  const st = settings();
+  const start = PHASES[0].from, end = st.exam2 && d > st.exam ? st.exam2 : st.exam;
+  const span = Math.max(1, daysBetween(start, end));
+  const x = (day) => Math.max(0, Math.min(100, daysBetween(start, day) / span * 100));
+  const cols = ['#ffd3e0', '#ffe3a3', '#c3ecdf', '#c9b6ef', '#ffcabf', '#dcdad5'];
+  const segs = PHASES.filter((p) => p.from <= end).map((p, i) => {
+    const a = x(p.from), b = x(p.to < end ? addDays(p.to, 1) : end);
+    return `<div class="seg" style="left:${a}%;width:${Math.max(0, b - a)}%;background:${cols[i % cols.length]}" title="${esc(p.t)}"><span>${esc(p.t)}</span></div>`;
+  }).join('');
+  return `<div class="timeline" aria-label="從 ${start} 到考試的階段">${segs}<div class="now" style="left:${x(d)}%"><span>今天</span></div><div class="flag" style="left:100%"><span>考試</span></div></div>`;
+}
+
+function subjectBars(w) {
+  const tgt = settings().targets[w];
+  const lt = C.latest[w];
+  return SUBJECTS.map(([k, n]) => {
+    const v = lt[k];
+    const pct = v === undefined ? 0 : Math.min(100, (v / 9) * 100);
+    const ok = v !== undefined && v >= tgt;
+    return `<div class="sbar"><span class="sn">${n}</span><div class="track"><i class="${ok ? 'ok' : ''}" style="width:${pct}%"></i><b class="tg" style="left:${tgt / 9 * 100}%" title="目標 ${tgt}"></b></div><span class="sv">${v === undefined ? '—' : v}</span></div>`;
+  }).join('');
+}
+
+function monthCalendar(d) {
+  const first = d.slice(0, 8) + '01';
+  const startPad = (dow(first) + 6) % 7;
+  const days = [];
+  for (let i = 0; i < 31; i++) { const x = addDays(first, i); if (x.slice(0, 7) !== d.slice(0, 7)) break; days.push(x); }
+  const mockDays = new Set(PEOPLE.flatMap((w) => tasksForMonth(w, days)));
+  const dot = (w, x) => {
+    const s = C.status[w][x];
+    const cls = s === 'done' ? 'on' : s === 'leave' ? 'leave' : s === 'miss' ? 'miss' : '';
+    return `<i class="${cls}" title="${nm(w)}：${{ done: '完成', leave: '請假卡', miss: '沒完成', sun: '休息', pending: '進行中' }[s] || ''}"></i>`;
+  };
+  const cells = days.map((x) => `<div class="day ${x === d ? 'today' : ''} ${x > d ? 'future' : ''}"><span class="dn">${Number(x.slice(8))}</span>${mockDays.has(x) ? '<span class="mk">模考</span>' : ''}<span class="pd">${PEOPLE.map((w) => dot(w, x)).join('')}</span></div>`).join('');
+  return `<div class="cal">${['一', '二', '三', '四', '五', '六', '日'].map((w) => `<div class="wd">${w}</div>`).join('')}${'<div></div>'.repeat(startPad)}${cells}</div>
+    <p class="sub small">每格兩個點：左邊${nm('a')}、右邊${nm('b')}。綠色完成、黃色用了請假卡、紅色沒完成。</p>`;
+}
+function tasksForMonth(w, days) { return days.filter((x) => tasksFor(w, x).main?.mock); }
+
+function viewOverview() {
+  const st = settings();
+  const d = today();
+  const ex = examFor(d);
+  const ph = phaseFor(d);
+  const goals = ph ? PHASE_GOALS[ph.t] : null;
+  const report = S.notes?.[`report_${mondayOf(d)}`];
+  const lastReport = report || Object.entries(S.notes || {}).filter(([k]) => k.startsWith('report_')).sort().map(([, v]) => v).pop();
+  const mon = mondayOf(d);
+  const weekRows = [0, 1, 2, 3, 4, 5, 6].map((i) => addDays(mon, i)).map((x) => `<tr class="${x === d ? 'on' : ''}"><th>週${'日一二三四五六'[dow(x)]}</th>${PEOPLE.map((w) => { const t = tasksFor(w, x); return `<td>${t.main ? esc(t.main.title) : '休息'}</td>`; }).join('')}</tr>`).join('');
+  return `<h1 class="page-h">總覽</h1>
+    <p class="sub">${ex ? `距離考試 <b>${daysBetween(d, ex)}</b> 天` : '考完了！'}・現在是「${esc(ph?.t || '準備期')}」階段</p>
+    <div class="card">${timelineSVG(d)}</div>
+    <div class="cols">
+      <div class="col-a">
+        <div class="card"><h3>終點目標：每科都要過線</h3>
+          <div class="two">${PEOPLE.map((w) => `<div><b>${nm(w)}</b>・每科 ${st.targets[w]}<div class="sbars">${subjectBars(w)}</div><p class="sub small">${weakText(w)}</p></div>`).join('')}</div>
+          <p class="sub small">直線是目標，數字是最近一次模考的成績。</p></div>
+        <div class="card"><h3>這個階段的目標${ph ? `（${esc(ph.t)}，到 ${ph.to.slice(5).replace('-', '/')}）` : ''}</h3>
+          ${goals ? `<div class="two">${PEOPLE.map((w) => `<div><b>${nm(w)}</b><ul class="plain">${goals[w].map((g) => `<li>${esc(g)}</li>`).join('')}</ul></div>`).join('')}</div>` : '<p class="sub">12/21 摸底週開始。</p>'}</div>
+        <div class="card"><h3>這個月</h3>${monthCalendar(d)}</div>
+      </div>
+      <div class="col-b">
+        ${reportCard(lastReport, !!report)}
+        <div class="card"><h3>這週</h3><table class="tbl"><tbody>${weekRows}</tbody></table>
+          <p class="sub small">本週合作目標 ${C.week.count}/${WEEK_GOAL_STEPS[2]}・每天固定：拼字 15 分鐘＋上面的主練習</p></div>
+        <div class="card"><h3>今天</h3>${PEOPLE.map((w) => { const it = C.items(w, d); const sp = spellSecToday(w); return `<p><b>${nm(w)}</b>：${it.both ? '今天完成 ✓' : `完成 ${it.count}/2`}・拼字 ${Math.floor(sp / 60)}/15 分</p>`; }).join('')}
+          <a class="btn primary" href="#today">去今日任務</a></div>
+      </div>
+    </div>`;
+}
+
+function reportCard(r, isThisWeek) {
+  const can = ai.ok;
+  return `<div class="card report">
+    <div class="card-h"><h3>Claude 週報</h3>${can ? `<button class="btn ${r && isThisWeek ? '' : 'primary'}" data-act="makeReport" ${ui.busy.report ? 'disabled' : ''}>${ui.busy.report ? '寫報告中…' : r && isThisWeek ? '重寫本週' : '產生本週戰報'}</button>` : ''}</div>
+    ${r ? `<p class="rt">${esc(r.title)}</p><p>${esc(r.story)}</p><p><b>本週 MVP：</b>${esc(r.mvp)}</p>
+      <p><b>${nm('a')}下週重點：</b>${esc(r.focus?.a)}</p><p><b>${nm('b')}下週重點：</b>${esc(r.focus?.b)}</p>
+      <p class="note"><b>雙人挑戰：</b>${esc(r.challenge)}</p><p class="sub small">${esc(r.week || '')} 的週報</p>`
+      : `<p class="sub small">${can ? '按一下，Claude 會看你們這週的紀錄，寫一篇有梗的戰報，順便給兩人下週各一個重點。' : '這裡沒辦法用 AI，週報先跳過。'}</p>`}
+  </div>`;
+}
+
+/* ======================================================================
+   特訓：拼字、AI 寫作考官、AI 口說考官、文法挑戰
+   ====================================================================== */
+const ai = { ok: false, tts: null, dict: null };
+getSample().then((s) => { ai.ok = !!s; render(); });
+if (window.claude?.use) {
+  window.claude.use('tts').then((t) => { ai.tts = t; }).catch(() => {});
+  window.claude.use('dictation').then((d) => { ai.dict = d; if (d) wireDictation(d); render(); }).catch(() => {});
+}
+ui.busy = {};
+ui.tab = 'spell';
+
+function spellSecToday(w) { return S.words?.[w]?.daily?.[today()]?.sec || 0; }
+
+function viewTrain() {
+  const tabs = [['spell', '拼字特訓'], ['write', 'AI 寫作考官'], ['speak', 'AI 口說考官'], ['drill', '文法挑戰']];
+  const body = { spell: trainSpell, write: trainWrite, speak: trainSpeak, drill: trainDrill }[ui.tab]();
+  return `<h1 class="page-h">特訓</h1>
+    <div class="tabs" role="tablist">${tabs.map(([k, t]) => `<button role="tab" aria-selected="${ui.tab === k}" class="${ui.tab === k ? 'on' : ''}" data-act="tab" data-k="${k}">${t}</button>`).join('')}</div>
+    ${body}`;
+}
+
+/* ---------- 拼字 ---------- */
+let wordsSaving = Promise.resolve();
+let wordsTimer = null;
+function saveBookSoon(book) {
+  ui.spell.dirty = book;
+  clearTimeout(wordsTimer);
+  wordsTimer = setTimeout(flushBook, 2500);
+}
+function flushBook() {
+  clearTimeout(wordsTimer);
+  const book = ui.spell?.dirty;
+  if (!book) return wordsSaving;
+  ui.spell.dirty = null;
+  wordsSaving = wordsSaving.then(() => store.put('words', me, clean(book)));
+  return wordsSaving;
+}
+window.addEventListener('pagehide', () => flushBook());
+
+function spellBook() { return ui.spell?.book || bookOf(S, me); }
+
+function trainSpell() {
+  const sp = ui.spell;
+  const book = spellBook();
+  const sec = book.daily[today()]?.sec || 0;
+  const done = C.items(me, today()).vocab;
+  const bar = `<div class="card-h"><b>今天 ${Math.floor(sec / 60)} / 15 分鐘</b><span class="sub small">${done ? '今天單字任務已完成 ✓' : '練滿 15 分鐘自動打勾'}</span></div><div class="bar"><i style="width:${Math.min(100, sec / GOAL_SEC * 100)}%"></i></div>`;
+  const wl = wrongList(book);
+  if (!sp || !sp.card) {
+    const dueN = dueWrong(book, today()).length;
+    const learned = Object.keys(book.items).length;
+    const other = other_(me);
+    return `<div class="cols"><div class="col-a">
+      <div class="card">${bar}
+        <h3 class="top-gap">看中文，打出英文</h3>
+        <p class="sub">電腦考沒有拼字檢查，漏一個字母就丟分。先複習錯字本（${dueN} 個到期），再學新字。打錯會標出漏掉的字母，要再打對一次才能繼續。</p>
+        <div class="row wrap">
+          <button class="btn primary big" data-act="spellStart" data-set="all">開始（先錯字、再新字）</button>
+        </div>
+        <details class="top-gap"><summary>只練某一類</summary><div class="opts">${Object.entries(WORD_SETS).map(([k, n]) => `<button class="opt" data-act="spellStart" data-set="${k}">${n}</button>`).join('')}</div></details>
+        <p class="sub small top-gap">已練過 ${learned}/${WORD_TOTAL} 個內建字${sp?.summary ? `・剛剛這輪：${sp.summary}` : ''}</p>
+      </div></div>
+      <div class="col-b">
+        <div class="card"><h3>今天誰拼得多？</h3>${PEOPLE.map((w) => { const d = S.words?.[w]?.daily?.[today()]; return `<p><b>${nm(w)}</b>：${Math.floor((d?.sec || 0) / 60)} 分鐘・答對 ${d?.ok || 0}/${d?.n || 0}</p>`; }).join('')}
+          <p class="sub small">${nm(other)}也在練的話，這裡會即時更新。</p></div>
+        <div class="card"><h3>${nm(me)}的錯字本（${wl.length}）</h3>
+          ${wl.length ? `<ul class="wlist">${wl.slice(0, 40).map(([en, v]) => `<li><b>${esc(en)}</b><span class="sub small">${esc(v.zh)}・錯 ${v.wrong} 次${v.set === 'own' ? '・作文' : ''}</span></li>`).join('')}</ul>` : '<p class="sub small">還沒有錯字。打錯的字、AI 批改抓到的拼字錯誤都會自動進來。</p>'}
+          <div class="row"><input data-draft="ownword" placeholder="自己加字，例如 environment" autocomplete="off" spellcheck="false"><input data-draft="ownzh" placeholder="中文" autocomplete="off"><button class="btn" data-act="addOwnWord">加入</button></div>
+        </div>
+      </div></div>`;
+  }
+  const c = sp.card;
+  const hint = c.en.split('').map((ch, i) => (ch === ' ' ? '&nbsp;&nbsp;' : i === 0 && sp.hint ? esc(ch) : '_')).join(' ');
+  let fb = '';
+  if (sp.phase === 'wrong') fb = `<div class="fb bad"><div>正確是 <b>${esc(c.en)}</b></div><div class="diff">${diff(sp.last, c.en).map(([k, ch]) => `<span class="${k}">${ch === ' ' ? '&nbsp;' : esc(ch)}</span>`).join('')}</div><div class="sub small">紅色＝漏掉的字母，灰色刪除線＝多打的。再打一次正確的拼法。</div></div>`;
+  else if (sp.flash) fb = `<div class="fb good">${esc(sp.flash)}</div>`;
+  return `<div class="card spell">
+    ${bar}
+    <div class="sp-top"><span class="chip">${esc(setName(c.set))}${c.isNew ? '・新字' : '・複習'}</span><span class="sub small">剩 ${sp.queue.length - sp.idx} 題・連對 ${sp.combo}（最高 ${sp.best}）</span></div>
+    <div class="zh">${esc(c.zh)}</div>
+    <div class="hint" aria-label="提示：${c.en.length} 個字元">${hint}</div>
+    ${fb}
+    <div class="row"><input id="spellInput" class="sp-in" data-draft="spell" autocomplete="off" autocapitalize="off" spellcheck="false" placeholder="${sp.phase === 'wrong' ? '再打一次' : '打出英文，按 Enter'}" value="${esc(ui.drafts.spell || '')}"><button class="btn primary" data-act="spellSubmit">送出</button></div>
+    <div class="row between top-gap"><span>${ai.tts ? `<button class="link" data-act="spellSay">聽發音</button>　` : ''}<button class="link" data-act="spellHint">看第一個字母</button>　<button class="link" data-act="spellSkip">跳過（算錯）</button></span><button class="btn" data-act="spellStop">先練到這</button></div>
+  </div>`;
+}
+const other_ = (w) => other(w);
+
+function nextCard() {
+  const sp = ui.spell;
+  sp.idx++;
+  sp.hint = false;
+  sp.card = sp.queue[sp.idx] || null;
+  sp.phase = 'ask';
+  ui.drafts.spell = '';
+  if (!sp.card) finishSpell('這一輪的字都練完了！');
+}
+function finishSpell(msg) {
+  const sp = ui.spell;
+  if (!sp) return;
+  sp.summary = `答對 ${sp.ok}/${sp.n}`;
+  sp.card = null;
+  flushBook();
+  if (msg) toast(msg);
+}
+function tickSpell() {
+  // 只算真的在打字的時間：兩次按鍵間隔超過 20 秒，只算 20 秒
+  const sp = ui.spell;
+  if (!sp?.card) return;
+  const now = Date.now();
+  const gap = Math.min(20, (now - (sp.lastKey || now)) / 1000);
+  sp.lastKey = now;
+  const day = (sp.book.daily[today()] ||= { sec: 0, n: 0, ok: 0, newCount: 0 });
+  day.sec = Math.round((day.sec || 0) + gap);
+  if (day.sec >= GOAL_SEC && !sp.logged && !C.items(me, today()).vocab) {
+    sp.logged = true;
+    flushBook();
+    addLog('vocab', { note: '拼字特訓 15 分鐘', spell: true });
+  }
+}
+function focusSpell() { setTimeout(() => document.getElementById('spellInput')?.focus(), 0); }
+
+/* ---------- AI 寫作考官 ---------- */
+function bandPill(v, label) { return `<span class="band"><small>${label}</small>${v ?? '—'}</span>`; }
+function writeHistory(w) {
+  return Object.values(S.logs || {}).filter((l) => l.who === w && l.feedback && l.skill === 'write').sort((a, b) => (a.ts || 0) - (b.ts || 0));
+}
+function spark(vals) {
+  if (vals.length < 2) return '';
+  const W = 160, H = 40, lo = 4, hi = 9;
+  const pts = vals.map((v, i) => `${(i / (vals.length - 1)) * W},${H - ((v - lo) / (hi - lo)) * H}`).join(' ');
+  return `<svg viewBox="-4 -4 ${W + 8} ${H + 8}" class="spark" aria-label="寫作估分走勢：${vals.join('、')}"><polyline points="${pts}" fill="none" stroke="#c42a62" stroke-width="3" stroke-linecap="round"/></svg>`;
+}
+function feedbackHTML(f, kind) {
+  if (!f) return '';
+  if (f.error) return `<div class="fb bad">${esc(f.error)}</div>`;
+  const bands = kind === 'write'
+    ? bandPill(f.bands?.TA, '任務') + bandPill(f.bands?.CC, '連貫') + bandPill(f.bands?.LR, '詞彙') + bandPill(f.bands?.GRA, '文法')
+    : bandPill(f.bands?.FC, '流暢') + bandPill(f.bands?.LR, '詞彙') + bandPill(f.bands?.GRA, '文法');
+  const overall = kind === 'write' ? f.overall : f.band;
+  return `<div class="feedback">
+    <div class="bands"><span class="band big"><small>估分</small>${overall ?? '—'}</span>${bands}</div>
+    ${f.note ? `<p><b>${esc(f.note)}</b></p>` : ''}${f.praise ? `<p class="ok-line">👍 ${esc(f.praise)}</p>` : ''}
+    ${(f.top3 || f.fixes || []).length ? `<h4>${kind === 'write' ? '最影響分數的地方' : '可以說得更好的句子'}</h4><ol class="plain">${(f.top3 || f.fixes).map((x) => `<li>${esc(x.issue || x.why || '')}<br><span class="was">${esc(x.example || x.said || '')}</span> → <span class="now">${esc(x.fix || x.better || '')}</span></li>`).join('')}</ol>` : ''}
+    ${f.misspellings?.length ? `<h4>拼錯的字（已加入錯字本）</h4><p>${f.misspellings.map((m) => `<span class="was">${esc(m.wrong)}</span> → <b>${esc(m.right)}</b>`).join('、')}</p>` : ''}
+    ${f.extend ? `<h4>怎麼延伸</h4><p>${esc(f.extend)}</p>` : ''}
+    ${f.better || f.model ? `<details><summary>${kind === 'write' ? '看高分改寫' : '看高分示範答案'}</summary><p class="model">${esc(f.better || f.model)}</p></details>` : ''}
+    ${f.words?.length ? `<p class="sub small">好用的字：${f.words.map(esc).join('、')}</p>` : ''}
+  </div>`;
+}
+function trainWrite() {
+  const t = tasksFor(me, today()).main;
+  const isWriteDay = t?.skill === 'write' && !C.items(me, today()).main;
+  const hist = writeHistory(me);
+  const last = ui.writeResult;
+  return `<div class="cols"><div class="col-a">${last ? `<div class="card">${feedbackHTML(last, 'write')}</div>` : ''}<div class="card">
+      <h3>${last ? '再批改一篇' : '貼上作文，AI 考官打分數'}</h3>
+      ${isWriteDay ? `<p class="note">今天的寫作任務：${esc(t.title)}——${esc(t.text)}。批改完會自動幫你打勾，並加 ${STARS.proof} 顆星。</p>` : ''}
+      <label class="lbl">類型</label>
+      <select data-draft="w-task">${['Task 2 大作文', 'Task 1 圖表題', '段落練習', '改寫／重寫'].map((x) => `<option ${ui.drafts['w-task'] === x ? 'selected' : ''}>${x}</option>`).join('')}</select>
+      <label class="lbl">題目（選填，有題目會批改得更準）</label>
+      <textarea data-draft="w-q" rows="2">${esc(ui.drafts['w-q'] || '')}</textarea>
+      <label class="lbl">你的作文 <span class="sub small">${wc(ui.drafts['w-essay'])} 個英文字</span></label>
+      <textarea data-draft="w-essay" rows="10" spellcheck="false">${esc(ui.drafts['w-essay'] || '')}</textarea>
+      <p class="sub small">建議在電腦考一樣的環境下寫：先關掉拼字檢查。</p>
+      ${ai.ok ? `<button class="btn primary big" data-act="aiWrite" ${ui.busy.write ? 'disabled' : ''}>${ui.busy.write ? 'AI 考官批改中…（約 20–40 秒）' : '請 AI 考官批改'}</button>`
+        : `<p class="sub">這裡沒辦法用 AI 考官。請複製指令貼到 Claude。</p><button class="btn" data-act="copy" data-k="write">複製批改指令</button>`}
+    </div></div>
+    <div class="col-b"><div class="card"><h3>寫作估分走勢</h3>
+      ${PEOPLE.map((w) => { const h = writeHistory(w).map((l) => l.feedback.overall).filter((v) => typeof v === 'number'); return `<div class="trend"><b>${nm(w)}</b> ${h.length ? `最近 ${h[h.length - 1]}・共 ${h.length} 篇` : '還沒有批改紀錄'}${spark(h.slice(-12))}</div>`; }).join('')}
+      <p class="sub small">目標：${nm('a')} ${settings().targets.a}、${nm('b')} ${settings().targets.b}</p></div>
+      ${hist.length ? `<div class="card"><h3>${nm(me)}批改紀錄</h3><ul class="logs">${hist.slice(-8).reverse().map((l) => `<li><span>${l.date.slice(5).replace('-', '/')}・${esc(l.title || '寫作')}・估分 <b>${l.feedback.overall ?? '—'}</b></span><button class="link" data-act="showFb" data-id="${esc(l.id)}">看</button></li>`).join('')}</ul></div>` : ''}
+    </div></div>`;
+}
+const wc = (s) => (String(s || '').trim().match(/[A-Za-z0-9'’-]+/g) || []).length;
+
+/* ---------- AI 口說考官 ---------- */
+function trainSpeak() {
+  const t = tasksFor(me, today()).main;
+  const isSpeakDay = t?.skill === 'speak' && !C.items(me, today()).main;
+  const part = Number(ui.drafts['s-part'] || (t?.title?.match(/Part (\d)/)?.[1]) || 1);
+  const q = ui.drafts['s-q'] || '';
+  const timer = ui.speakTimer;
+  const listening = ui.listening;
+  return `<div class="cols"><div class="col-a">${ui.speakResult ? `<div class="card">${feedbackHTML(ui.speakResult, 'speak')}</div>` : ''}<div class="card">
+      <h3>模擬口說：念題、作答、拿回饋</h3>
+      ${isSpeakDay ? `<p class="note">今天的口說任務：${esc(t.title)}——${esc(t.text)}。${ai.dict ? '用麥克風作答就算錄音完成。' : '請用手機錄音，錄完勾「已錄音」。'}</p>` : ''}
+      <div class="row wrap">${[1, 2, 3].map((p) => `<button class="opt ${part === p ? 'on' : ''}" data-act="sPart" data-k="${p}">Part ${p}</button>`).join('')}<button class="btn" data-act="sDraw">抽一題</button></div>
+      <label class="lbl">題目（可以貼雅思哥的題目）</label>
+      <textarea data-draft="s-q" rows="${part === 2 ? 4 : 2}">${esc(q)}</textarea>
+      <div class="row wrap">
+        ${ai.tts ? `<button class="btn" data-act="sSay" ${q ? '' : 'disabled'}>🔊 考官唸題</button>` : ''}
+        ${part === 2 ? `<button class="btn" data-act="sTimer">${timer ? `${timer.label} ${fmt(timer.left)}` : '計時：準備 1 分＋說 2 分'}</button>` : ''}
+      </div>
+      <label class="lbl">你的回答 ${ai.dict ? '（按麥克風直接說，或自己打）' : '（說完把重點打下來，或手機語音輸入貼上）'}</label>
+      <textarea data-draft="s-ans" rows="6" spellcheck="false">${esc(ui.drafts['s-ans'] || '')}</textarea>
+      ${listening ? `<p class="live">🎙️ 聽你說…　<span>${esc(ui.partial || '')}</span></p>` : ''}
+      <div class="row wrap">
+        ${ai.dict ? `<button class="btn ${listening ? 'primary' : ''}" data-act="sMic">${listening ? '■ 說完了' : '🎙️ 開始說'}</button>` : ''}
+        <label class="check"><input type="checkbox" data-draft="s-rec" ${ui.drafts['s-rec'] === 'on' || ui.usedMic ? 'checked' : ''}> 我已經錄音了</label>
+      </div>
+      ${ai.ok ? `<button class="btn primary big" data-act="aiSpeak" ${ui.busy.speak ? 'disabled' : ''}>${ui.busy.speak ? 'AI 考官聽你說的內容中…' : '請 AI 考官給回饋'}</button>`
+        : `<button class="btn" data-act="copy" data-k="speak">複製口說模擬指令</button>`}
+      ${isSpeakDay ? `<button class="link" data-act="sDone">只要打勾完成，不用回饋</button>` : ''}
+    </div></div>
+    <div class="col-b"><div class="card"><h3>小提醒</h3><ul class="plain">
+      <li>Part 1：每題至少 3 句：回答＋原因＋例子</li><li>Part 2：用 1 分鐘寫關鍵字，說滿 2 分鐘</li><li>Part 3：先表態，再說原因、舉例、補另一面</li>
+      <li>AI 只能看文字，不能評發音；發音請聽自己的錄音</li></ul></div></div></div>`;
+}
+const fmt = (s) => `${Math.floor(s / 60)}:${String(s % 60).padStart(2, '0')}`;
+function wireDictation(d) {
+  d.onPartial(({ text }) => { ui.partial = text; const el = document.querySelector('.live span'); if (el) el.textContent = text; });
+  d.onFinal(({ text }) => {
+    ui.drafts['s-ans'] = ((ui.drafts['s-ans'] || '') + ' ' + text).trim();
+    ui.partial = '';
+    ui.usedMic = true;
+    const ta = document.querySelector('textarea[data-draft="s-ans"]');
+    if (ta) ta.value = ui.drafts['s-ans'];
+  });
+  d.onState(({ state }) => { const was = ui.listening; ui.listening = state === 'listening'; if (was !== ui.listening) draw(); });
+}
+
+/* ---------- 文法挑戰 ---------- */
+function trainDrill() {
+  const dr = ui.drill;
+  const doneToday = Object.values(S.logs || {}).some((l) => l.who === me && l.date === today() && l.kind === 'drill');
+  const errs = recentGrammar(me);
+  if (!dr) return `<div class="card"><h3>5 題文法挑戰</h3>
+    <p class="sub">每題一個錯，把整句改對。AI 會依照${errs.length ? '你作文裡最常錯的文法' : '時態、冠詞、單複數這些常見錯誤'}出題。每天第一次完成 +${STARS.drill} 顆星星。${doneToday ? '（今天已完成，可以再練）' : ''}</p>
+    ${errs.length ? `<p class="sub small">最近作文常錯：${errs.slice(0, 5).map(esc).join('、')}</p>` : ''}
+    ${ai.ok ? `<button class="btn primary big" data-act="drillMake" ${ui.busy.drill ? 'disabled' : ''}>${ui.busy.drill ? '出題中…' : '開始挑戰'}</button>` : '<p class="sub">這裡沒辦法用 AI 出題。</p>'}
+  </div>`;
+  const items = dr.items.map((it, i) => {
+    const r = dr.res[i];
+    return `<div class="drill ${r ? (r.ok ? 'good' : 'bad') : ''}"><p><b>${i + 1}.</b> ${esc(it.wrong)}</p>
+      ${r ? `<p>${r.ok ? '✓ 答對！' : `✗ 你的答案：${esc(r.ans)}`}</p><p><b>正確：</b>${esc(it.answer)}</p><p class="sub small">${esc(it.tag)}：${esc(it.rule)}</p>`
+        : `<div class="row"><input data-draft="dr-${i}" value="${esc(ui.drafts['dr-' + i] || '')}" placeholder="把整句改對" spellcheck="false" autocomplete="off"><button class="btn" data-act="drillCheck" data-i="${i}">對答案</button></div>`}
+    </div>`;
+  }).join('');
+  const n = Object.keys(dr.res).length, ok = Object.values(dr.res).filter((x) => x.ok).length;
+  return `<div class="card"><div class="card-h"><h3>文法挑戰</h3><span class="sub small">${ok}/${n} 題答對</span></div>${items}
+    ${n === dr.items.length ? `<div class="row end"><button class="btn primary" data-act="drillAgain">再來 5 題</button></div>` : ''}</div>`;
+}
+function recentGrammar(w) {
+  const tags = {};
+  for (const l of writeHistory(w).slice(-6)) for (const g of l.feedback.grammar || []) tags[g] = (tags[g] || 0) + 1;
+  return Object.entries(tags).sort((a, b) => b[1] - a[1]).map(([g]) => g);
+}
+const normSent = (s) => String(s || '').toLowerCase().replace(/[’]/g, "'").replace(/[^a-z0-9' ]/g, ' ').replace(/\s+/g, ' ').trim();
 
 /* ---------- 彈窗與提示 ---------- */
 function popupHTML() {
@@ -725,6 +1076,206 @@ const act = {
     toast(done?.complete ? `四科都填完了！總分 ${done.overall}，+${STARS.mock} 顆星星` : '記好了，其他科之後再填');
     render();
   },
+  // ---------- 特訓 ----------
+  tab(el) { ui.tab = el.dataset.k; if (ui.tab !== 'spell') flushBook(); draw(); if (ui.tab === 'spell') focusSpell(); },
+  goTrain(el) { ui.tab = el.dataset.k; if (location.hash === '#train') draw(); else location.hash = '#train'; },
+  spellStart(el) {
+    const book = bookOf(S, me);
+    const queue = buildQueue(book, today(), el.dataset.set);
+    if (!queue.length) { toast('這一類的字今天都練完了，換一類或明天再來'); return; }
+    ui.spell = { book, queue, idx: -1, combo: 0, best: 0, n: 0, ok: 0, lastKey: Date.now(), flash: '' };
+    nextCard(); draw(); focusSpell();
+  },
+  spellSubmit() {
+    const sp = ui.spell;
+    if (!sp?.card) return;
+    const ans = (ui.drafts.spell || '').trim();
+    if (!ans) return;
+    tickSpell();
+    const c = sp.card;
+    if (sp.phase === 'wrong') {
+      if (sameWord(ans, c.en)) { sp.flash = '對了，記住這個拼法！'; nextCard(); }
+      else { ui.drafts.spell = ''; toast('還差一點，對照紅色的字母再打一次'); }
+    } else {
+      const ok = sameWord(ans, c.en);
+      grade(sp.book, c, ok, today());
+      sp.n++;
+      if (ok) {
+        sp.ok++; sp.combo++; sp.best = Math.max(sp.best, sp.combo);
+        sp.flash = sp.combo >= 3 ? `🔥 ${sp.combo} 連對！` : '✓ 答對！';
+        nextCard();
+      } else {
+        sp.combo = 0; sp.phase = 'wrong'; sp.last = ans; sp.flash = '';
+        ui.drafts.spell = '';
+        sp.queue.splice(sp.idx + 5, 0, { ...c, isNew: false });
+      }
+      saveBookSoon(sp.book);
+    }
+    draw(); focusSpell();
+  },
+  spellSkip() {
+    const sp = ui.spell; if (!sp?.card || sp.phase === 'wrong') return;
+    grade(sp.book, sp.card, false, today()); sp.n++; sp.combo = 0; sp.phase = 'wrong'; sp.last = ''; sp.flash = '';
+    sp.queue.splice(sp.idx + 5, 0, { ...sp.card, isNew: false });
+    saveBookSoon(sp.book); draw(); focusSpell();
+  },
+  spellHint() { if (ui.spell?.card) { ui.spell.hint = true; draw(); focusSpell(); } },
+  spellSay() { const c = ui.spell?.card; if (c && ai.tts) ai.tts.speak(c.en, { language: 'en' }).catch(() => {}); focusSpell(); },
+  spellStop() { finishSpell(); draw(); },
+  async addOwnWord() {
+    const en = (ui.drafts.ownword || '').trim();
+    if (!/^[A-Za-z][A-Za-z '’-]{1,40}$/.test(en)) { toast('請輸入英文單字'); return; }
+    const book = ui.spell?.book || bookOf(S, me);
+    if (!addOwn(book, en, (ui.drafts.ownzh || '').trim(), today())) { toast('錯字本裡已經有了'); return; }
+    ui.drafts.ownword = ''; ui.drafts.ownzh = '';
+    if (ui.spell) saveBookSoon(book); else await store.put('words', me, clean(book));
+    toast('加進錯字本了'); draw();
+  },
+  async aiWrite() {
+    const essay = (ui.drafts['w-essay'] || '').trim();
+    if (wc(essay) < 30) { toast('至少寫 30 個字再批改'); return; }
+    ui.busy.write = true; ui.writeResult = null; draw();
+    try {
+      const task = ui.drafts['w-task'] || 'Task 2 大作文';
+      const question = (ui.drafts['w-q'] || '').trim();
+      const f = await writingFeedback({ task, question, essay, target: settings().targets[me], level: LEVEL[me] });
+      ui.writeResult = f;
+      if (f?.misspellings?.length) {
+        const book = ui.spell?.book || bookOf(S, me);
+        let n = 0;
+        for (const m of f.misspellings) if (m?.right && addOwn(book, m.right, m.zh, today())) n++;
+        if (n) { if (ui.spell) saveBookSoon(book); else await store.put('words', me, clean(book)); }
+      }
+      const t = tasksFor(me, today()).main;
+      const asMain = t?.skill === 'write' && !C.items(me, today()).main;
+      await addLog(asMain ? 'main' : 'extra', {
+        skill: 'write', title: asMain ? t.title : task, text: asMain ? t.text : '', note: `AI 估分 ${f?.overall ?? '—'}`,
+        question, proof: true, proofText: essay, feedback: f
+      });
+      ui.drafts['w-essay'] = ''; ui.drafts['w-q'] = '';
+    } catch (e) {
+      ui.writeResult = { error: e?.code === 'rate_limited' ? 'AI 現在太忙，等一兩分鐘再試。作文還在框框裡。' : `批改失敗（${e?.message || e?.code || '請再試一次'}），作文還在框框裡。` };
+    }
+    ui.busy.write = false; draw();
+  },
+  showFb(el) {
+    const l = S.logs?.[el.dataset.id];
+    if (!l) return;
+    if (l.skill === 'write') { ui.writeResult = l.feedback; ui.tab = 'write'; } else { ui.speakResult = l.feedback; ui.tab = 'speak'; }
+    draw(); window.scrollTo(0, 0);
+  },
+  sPart(el) { ui.drafts['s-part'] = el.dataset.k; ui.drafts['s-q'] = ''; ui.speakResult = null; draw(); },
+  sDraw() {
+    const t = tasksFor(me, today()).main;
+    const part = Number(ui.drafts['s-part'] || (t?.title?.match(/Part (\d)/)?.[1]) || 1);
+    const bank = SPEAK_BANK[part];
+    ui.drafts['s-part'] = String(part);
+    ui.drafts['s-q'] = bank[Math.floor(Math.random() * bank.length)];
+    ui.drafts['s-ans'] = ''; ui.speakResult = null; ui.usedMic = false;
+    draw();
+  },
+  sSay() { const q = ui.drafts['s-q']; if (q && ai.tts) ai.tts.speak(q.replace(/\n/g, ' '), { language: 'en' }).catch(() => {}); },
+  sTimer() {
+    if (ui.speakTimer) { clearInterval(ui.speakTimer.h); ui.speakTimer = null; draw(); return; }
+    const tm = { label: '準備', left: 60 };
+    tm.h = setInterval(() => {
+      tm.left--;
+      if (tm.left <= 0 && tm.label === '準備') { tm.label = '開始說'; tm.left = 120; toast('準備時間到，開始說！'); if (ai.tts) ai.tts.speak('Please start speaking now.', { language: 'en' }).catch(() => {}); }
+      else if (tm.left <= 0) { clearInterval(tm.h); ui.speakTimer = null; toast('兩分鐘到了！'); }
+      const b = document.querySelector('[data-act="sTimer"]');
+      if (b) b.textContent = ui.speakTimer ? `${tm.label} ${fmt(tm.left)}` : '計時：準備 1 分＋說 2 分';
+    }, 1000);
+    ui.speakTimer = tm; draw();
+  },
+  sMic() {
+    const d = ai.dict; if (!d) return;
+    if (ui.listening) { d.stop().catch(() => {}); return; }
+    d.start().catch((e) => { if (e?.code === 'not_granted') { ai.dict = null; draw(); toast('沒有麥克風權限，改用打字或手機錄音'); } });
+  },
+  async aiSpeak() {
+    const ans = (ui.drafts['s-ans'] || '').trim();
+    const q = (ui.drafts['s-q'] || '').trim();
+    if (!q) { toast('先抽一題或貼上題目'); return; }
+    if (wc(ans) < 5) { toast('先說或打一些回答'); return; }
+    const part = Number(ui.drafts['s-part'] || 1);
+    ui.busy.speak = true; ui.speakResult = null; draw();
+    try {
+      const f = await speakingFeedback({ part, question: q, transcript: ans, target: settings().targets[me], level: LEVEL[me] });
+      ui.speakResult = f;
+      const t = tasksFor(me, today()).main;
+      const rec = ui.usedMic || ui.drafts['s-rec'] === 'on';
+      const asMain = t?.skill === 'speak' && rec && !C.items(me, today()).main;
+      await addLog(asMain ? 'main' : 'extra', {
+        skill: 'speak', title: asMain ? t.title : `口說 Part ${part}`, text: asMain ? t.text : '', recorded: rec || undefined,
+        note: `AI 估分 ${f?.band ?? '—'}`, question: q, transcript: ans, feedback: f
+      });
+      if (t?.skill === 'speak' && !rec && !C.items(me, today()).main) toast('記得錄音並勾「我已經錄音了」，今天的口說才算完成');
+      ui.drafts['s-ans'] = ''; ui.usedMic = false;
+    } catch (e) {
+      ui.speakResult = { error: e?.code === 'rate_limited' ? 'AI 現在太忙，等一兩分鐘再試。' : `回饋失敗（${e?.message || e?.code || '請再試一次'}）` };
+    }
+    ui.busy.speak = false; draw();
+  },
+  async sDone() {
+    if (!(ui.usedMic || ui.drafts['s-rec'] === 'on')) { toast('錄完音再勾「我已經錄音了」'); return; }
+    const t = tasksFor(me, today()).main;
+    await addLog('main', { skill: 'speak', title: t.title, text: t.text, recorded: true, question: ui.drafts['s-q'] || undefined, transcript: (ui.drafts['s-ans'] || '').trim() || undefined });
+    ui.drafts['s-rec'] = ''; draw();
+  },
+  async drillMake() {
+    ui.busy.drill = true; draw();
+    try {
+      const f = await grammarDrill({ errors: recentGrammar(me), level: LEVEL[me] });
+      const items = (f?.items || []).filter((x) => x?.wrong && x?.answer).slice(0, 5);
+      if (!items.length) throw { message: '沒有拿到題目' };
+      ui.drill = { items, res: {} };
+      for (let i = 0; i < 5; i++) ui.drafts['dr-' + i] = '';
+    } catch (e) { toast(e?.code === 'rate_limited' ? 'AI 現在太忙，等一下再試' : '出題失敗，請再試一次'); }
+    ui.busy.drill = false; draw();
+  },
+  async drillCheck(el) {
+    const dr = ui.drill; const i = Number(el.dataset.i);
+    if (!dr || dr.res[i]) return;
+    const ans = (ui.drafts['dr-' + i] || '').trim();
+    if (!ans) { toast('先把句子改好再對答案'); return; }
+    dr.res[i] = { ok: normSent(ans) === normSent(dr.items[i].answer), ans };
+    draw();
+    if (Object.keys(dr.res).length === dr.items.length) {
+      const ok = Object.values(dr.res).filter((x) => x.ok).length;
+      await addLog('drill', { note: `文法挑戰 ${ok}/${dr.items.length}`, tags: dr.items.filter((_, k) => !dr.res[k].ok).map((x) => x.tag) });
+      toast(ok === dr.items.length ? '全對！太強了 🎉' : `答對 ${ok} 題，錯的看一下規則`);
+    }
+  },
+  drillAgain() { ui.drill = null; act.drillMake(); },
+  async makeReport() {
+    ui.busy.report = true; draw();
+    try {
+      const mon = mondayOf(today());
+      const days = [0, 1, 2, 3, 4, 5, 6].map((i) => addDays(mon, i)).filter((x) => x <= today());
+      const st = settings();
+      const stats = { week_start: mon, days_so_far: days.length, couple_goal: `${C.week.count}/${WEEK_GOAL_STEPS[2]}`, couple_streak: C.coupleStreak.current };
+      for (const w of PEOPLE) {
+        const logs = Object.values(S.logs || {}).filter((l) => l.who === w && days.includes(l.date));
+        const sp = days.map((x) => S.words?.[w]?.daily?.[x]).filter(Boolean);
+        const wf = logs.filter((l) => l.skill === 'write' && l.feedback?.overall).map((l) => l.feedback.overall);
+        const sf = logs.filter((l) => l.skill === 'speak' && l.feedback?.band).map((l) => l.feedback.band);
+        stats[st.names[w]] = {
+          days_completed: days.filter((x) => C.items(w, x).both).length,
+          stars: days.reduce((s, x) => s + (C.dayStars[w][x]?.sum || 0), 0),
+          spelling_minutes: Math.round(sp.reduce((s, x) => s + (x.sec || 0), 0) / 60),
+          spelling_accuracy: sp.reduce((s, x) => s + x.n, 0) ? `${Math.round(sp.reduce((s, x) => s + x.ok, 0) / sp.reduce((s, x) => s + x.n, 0) * 100)}%` : 'n/a',
+          wrong_words_in_book: wrongList(bookOf(S, w)).length,
+          writing_band_estimates: wf, speaking_band_estimates: sf,
+          grammar_drills: logs.filter((l) => l.kind === 'drill').map((l) => l.note),
+          latest_mock: C.latest[w], target_each_skill: st.targets[w], streak: C.streak[w].current,
+          league_rank: C.league.current[w].rank
+        };
+      }
+      const r = await weeklyReport({ names: st.names, stats });
+      await store.put('notes', `report_${mon}`, clean({ ...r, week: `${mon.slice(5).replace('-', '/')} 那週`, who: me, ts: Date.now(), report: true }));
+    } catch (e) { toast(e?.code === 'rate_limited' ? 'AI 現在太忙，等一下再試' : '週報產生失敗，請再試一次'); }
+    ui.busy.report = false; draw();
+  },
   async redeem(el) {
     const k = el.dataset.k;
     const cur = !!S.redeems?.[k]?.done;
@@ -786,6 +1337,11 @@ document.addEventListener('change', (e) => {
 });
 document.addEventListener('keydown', (e) => {
   if (e.key === 'Escape' && ui.popups.length) act.closePop();
+  if (e.target.id === 'spellInput') {
+    if (e.key === 'Enter' && !e.isComposing) { e.preventDefault(); act.spellSubmit(); } else tickSpell();
+  }
+  const k = e.target.dataset?.draft;
+  if (e.key === 'Enter' && !e.isComposing && k && k.startsWith('dr-')) { e.preventDefault(); act.drillCheck({ dataset: { i: k.slice(3) } }); }
 });
 
 start();

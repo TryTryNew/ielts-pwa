@@ -1,5 +1,5 @@
 // makeover/store-common.js：兩種同步方式共用的小工具。
-export const COLS = ['logs', 'picks', 'outfits', 'redeems', 'notes', 'settings'];
+export const COLS = ['logs', 'picks', 'outfits', 'redeems', 'notes', 'settings', 'words'];
 
 export function emptyState() {
   return Object.fromEntries(COLS.map((c) => [c, {}]));

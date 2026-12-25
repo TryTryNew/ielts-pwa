@@ -156,8 +156,9 @@ export function compute(state, today) {
       const mock = sets.filter((m) => m.who === who && m.doneDate === date).length * STARS.mock;
       const chests = ls.filter(isChest).length * STARS.chest;
       const onboard = ls.some((l) => l.kind === 'onboard') ? STARS.onboard : 0;
-      const sum = base + couple + proof + mock + chests + onboard;
-      dayStars[who][date] = { base, couple, proof, mock, chests, onboard, comeback, sum };
+      const drill = ls.some((l) => l.kind === 'drill') ? STARS.drill : 0;
+      const sum = base + couple + proof + mock + chests + onboard + drill;
+      dayStars[who][date] = { base, couple, proof, mock, chests, onboard, drill, comeback, sum };
       totals[who] += sum;
     }
     const bigChests = STREAK_CHESTS.filter((n) => streak[who].best >= n).length;
