@@ -110,7 +110,7 @@ function draw() {
   if (!S) return;
   C = compute(S, today());
   const goalDone = me && S.notes?.[`goal_${me}`];
-  if (!me || !goalDone || !C.house.painted) { $app.innerHTML = onboarding(); return; }
+  if (!me || !goalDone || !C.house.painted || partnerFirst()) { $app.innerHTML = onboarding(); return; }
   const v = (location.hash || '#today').slice(1);
   const view = VIEWS.some((x) => x[0] === v) ? v : 'today';
   const body = {
@@ -184,6 +184,12 @@ function setRoom(c) {
 }
 
 /* ---------- 第一次：三步驟新手引導 ---------- */
+// 第二個人加入時：牆已經刷好，輪到他用自己的 5 顆星鋪地板
+function partnerFirst() {
+  const h = C.house;
+  return h.room === 0 && h.slot === 1 && h.turn === me && C.balance >= h.cost
+    && !Object.values(S.picks || {}).some((p) => p.who === me);
+}
 function onboarding() {
   const ppl = people();
   const step = !me ? 1 : !S.notes?.[`goal_${me}`] ? 2 : 3;
@@ -203,6 +209,12 @@ function onboarding() {
       <p class="sub">考完想做什麼？寫一句就好，寫完拿到第一筆 <b>${STARS.onboard} 顆星星</b>。</p>
       <textarea data-draft="goal" rows="3" placeholder="例如：拿到 ${settings().targets[me]}，一起去英國念書">${esc(ui.drafts.goal || '')}</textarea>
       <button class="btn primary big" data-act="saveGoal">寫好了，領 ${STARS.onboard} 顆星星</button>`;
+  } else if (C.house.painted) {
+    const s = SLOTS[1];
+    body = `
+      <h2>用 ${ROOMS[0].cost[1]} 顆星星，鋪上地板</h2>
+      <p class="sub">${nm(other(me))}已經把牆刷好了，現在換你！挑一種地板，你們的小窩就更完整。之後傢具兩人輪流挑，星星是共用的。</p>
+      <div class="opts">${s.o.map(([t, col], i) => `<button class="opt" data-act="pick" data-slot="1" data-opt="${i}" data-first="2"><span class="sw" style="background:${col}"></span>${t}</button>`).join('')}</div>`;
   } else {
     const s = SLOTS[0];
     body = `
@@ -1017,7 +1029,8 @@ const act = {
     await store.put('picks', `${room}_${slot}`, { opt, who: me, ts: Date.now() });
     ui.takeover = false;
     const after = compute(S, today());
-    if (el.dataset.first) popup({ title: '小窩亮起來了！', body: '兩個人終於笑了。接下來每天完成「單字＋一項主練習」拿星星，繼續把家裝好。', ok: '開始今天的任務', art: '' });
+    if (el.dataset.first === '2') popup({ title: '地板鋪好了！', body: `兩個人的小窩越來越像家了。接下來每天完成「拼字＋一項主練習」拿星星，下一件傢具換${nm(other(me))}挑。`, ok: '開始今天的任務', art: '' });
+    else if (el.dataset.first) popup({ title: '小窩亮起來了！', body: '兩個人終於笑了。接下來每天完成「單字＋一項主練習」拿星星，繼續把家裝好。', ok: '開始今天的任務', art: '' });
     else if (after.house.room > room) popup({ title: `${ROOMS[room].n}完工！`, body: `${esc(ROOMS[room].story)}<br>大獎：<b>${esc(settings().roomRewards[room])}</b>（到「獎勵」按兌現）`, ok: '太棒了' });
     else toast('擺好了！');
   },
